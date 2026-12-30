@@ -1,0 +1,23 @@
+vendor/patches/0002-file-tail-and-lead.patch
+  s_f7141a701c02b2::t_2deed2356da8e3 1-87
+vendor/tinyasr/src/file.rs
+  s_f7141a701c02b2::t_265e517953b5ab 276-282
+vendor/tinyasr/src/session.rs
+  s_f7141a701c02b2::t_a1f4f35b3fb892 46-47,654-657,662-664,701-720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fbe9a28fc97d6d68143d7fe6abf8947b84c6ead2",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
