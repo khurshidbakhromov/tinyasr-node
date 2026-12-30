@@ -1,0 +1,93 @@
+.gitattributes
+  s_f7141a701c02b2::t_7186ff0667d83c 1-3
+Cargo.lock
+  s_f7141a701c02b2::t_fb4836b314ff8c 1-298
+bench/compare.mjs
+  s_f7141a701c02b2::t_3ab5a402d76522 1-98
+package.json
+  s_f7141a701c02b2::t_9952eba1817246 1-22
+rustfmt.toml
+  s_f7141a701c02b2::t_5a0080fb9bf789 1-2
+scripts/vendor-engine.mjs
+  s_f7141a701c02b2::t_9f9431dcda84ef 1-32
+src/lib.rs
+  s_f7141a701c02b2::t_3978ccec07dd95 1-229
+test/native.test.mjs
+  s_f7141a701c02b2::t_da3cacdea9641a 1-81
+vendor/tinyasr.commit
+  s_f7141a701c02b2::t_1e52e60f9328c6 1
+vendor/tinyasr/Cargo.toml
+  s_f7141a701c02b2::t_5d8be61967b294 1-26
+vendor/tinyasr/LICENSE
+  s_f7141a701c02b2::t_367cf2802438b2 1-202
+vendor/tinyasr/README.md
+  s_f7141a701c02b2::t_6e59219c7a190a 1-147
+vendor/tinyasr/src/compat.rs
+  s_f7141a701c02b2::t_bb0542b3fa4392 1-155
+vendor/tinyasr/src/context.rs
+  s_f7141a701c02b2::t_7997de4965f883 1-597
+vendor/tinyasr/src/fbank.rs
+  s_f7141a701c02b2::t_04f06e4726e59d 1-183
+vendor/tinyasr/src/ffi.rs
+  s_f7141a701c02b2::t_adb530993d01d8 1-621
+vendor/tinyasr/src/file.rs
+  s_f7141a701c02b2::t_f198cb047da898 1-406
+vendor/tinyasr/src/kernels.rs
+  s_f7141a701c02b2::t_e534e1ea80f467 1-5920
+vendor/tinyasr/src/lib.rs
+  s_f7141a701c02b2::t_b6ab9c66d978a1 1-308
+vendor/tinyasr/src/lid/ffi.rs
+  s_f7141a701c02b2::t_8003484887e35d 1-294
+vendor/tinyasr/src/lid/gemm.rs
+  s_f7141a701c02b2::t_6234118b7576a9 1-234
+vendor/tinyasr/src/lid/mod.rs
+  s_f7141a701c02b2::t_551c894ef6e544 1-1189
+vendor/tinyasr/src/model.rs
+  s_f7141a701c02b2::t_1d20f14f0abf06 1-2766
+vendor/tinyasr/src/no_std_runtime.rs
+  s_f7141a701c02b2::t_74bf6e409224fa 1-64
+vendor/tinyasr/src/onnx.rs
+  s_f7141a701c02b2::t_cc78201dea931f 1-272
+vendor/tinyasr/src/par.rs
+  s_f7141a701c02b2::t_2857312ac7da38 1-519
+vendor/tinyasr/src/pool.rs
+  s_f7141a701c02b2::t_aa408e4b6d297c 1-161
+vendor/tinyasr/src/session.rs
+  s_f7141a701c02b2::t_9ff9d373e93b69 1-709
+vendor/tinyasr/src/text.rs
+  s_f7141a701c02b2::t_c86fd490209e23 1-346
+vendor/tinyasr/src/tinypar.rs
+  s_f7141a701c02b2::t_6b6cbb34b98376 1-1101
+vendor/tinyasr/src/vad.rs
+  s_f7141a701c02b2::t_1a4fe590896b6c 1-151
+vendor/tinyasr/src/zapformer.rs
+  s_f7141a701c02b2::t_9ef749679673f9 1-860
+.gitignore
+  s_f7141a701c02b2::t_ec364461ec6c3b 1-5
+Cargo.toml
+  s_f7141a701c02b2::t_d38af9abe98bbe 1-25
+README.md
+  s_f7141a701c02b2::t_878534dda76ac9 1-5
+assets/icon.svg
+  s_f7141a701c02b2::t_f770668af06680 1-4
+build.rs
+  s_f7141a701c02b2::t_a2609549a977ec 1-3
+package-lock.json
+  s_f7141a701c02b2::t_943d18e4adba5b 1-1866
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c5283e87d192afa9e108813743c1683a85142278",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
