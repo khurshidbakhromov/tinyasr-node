@@ -2,7 +2,15 @@ import { EventEmitter } from "node:events";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import native from "../native.cjs";
-import type { NativeModel, NativeStream, Settings, StreamEvent } from "../native.cjs";
+import type { Canceller as NativeCanceller, NativeModel, NativeStream, Settings, StreamEvent } from "../native.cjs";
+import { type DownloadOptions, getFiles } from "./download.js";
+import { TinyAsrError, type TinyAsrErrorCode } from "./errors.js";
+import { findPack, languages, matchLanguage } from "./languages.js";
+import { DETECTOR, PARAGRAPHS, VAD } from "./models.js";
+
+export type { DownloadOptions, Progress } from "./download.js";
+export { TinyAsrError, type TinyAsrErrorCode } from "./errors.js";
+export { languages } from "./languages.js";
 
 /** A recognized word, with its punctuation. */
 export interface Word {
@@ -34,15 +42,20 @@ export interface ModelFiles {
   paragraphs?: string | URL | undefined;
 }
 
-export interface LoadOptions {
+export interface ModelOptions extends DownloadOptions {
+  /** Also the paragraph model (0.7 MB), so that texts over ~300 characters get paragraphs. */
+  paragraphs?: boolean | undefined;
+}
+
+export interface LoadOptions extends ModelOptions {
   /** Most threads one recognition may use. Default: 4, or the number of CPU cores if there are fewer. */
   threads?: number | undefined;
 }
 
 export interface RecognitionOptions {
   /**
-   * The one language to recognize: a code of {@link Model.languages}, or a plain language the model has variants of.
-   * May be left out if the model has a single language.
+   * The one language to recognize: a code of {@link Model.languages}, or a tag that means one of them ("en-US", "uz").
+   * Default: the one the model was loaded for, or its only one.
    */
   language?: string | undefined;
   /** Names and rare words to expect. Words the model already writes as one token cannot be boosted and are ignored. */
@@ -56,6 +69,9 @@ export interface RecognitionOptions {
   /** Cancels the recognition; its promise then rejects with the signal's reason. */
   signal?: AbortSignal | undefined;
 }
+
+/** Audio of a recording, see {@link Model.transcribe}. */
+export type AudioInput = string | URL | Uint8Array | Float32Array | Int16Array;
 
 export interface StreamOptions extends RecognitionOptions {
   /** Save CPU on slow machines: re-decodes the open sentence less often. */
@@ -96,26 +112,6 @@ export type StreamEvents = {
   pause: [pause: Pause];
 };
 
-/**
- * What went wrong:
- * - `ERR_MODEL`: a model file is missing or not valid
- * - `ERR_LANGUAGE`: the model does not have the language, or none was given
- * - `ERR_AUDIO`: the audio cannot be read
- * - `ERR_CLOSED`: the model or stream was closed
- * - `ERR_ENGINE`: the engine failed
- */
-export type TinyAsrErrorCode = "ERR_MODEL" | "ERR_LANGUAGE" | "ERR_AUDIO" | "ERR_CLOSED" | "ERR_ENGINE";
-
-export class TinyAsrError extends Error {
-  override readonly name = "TinyAsrError";
-  readonly code: TinyAsrErrorCode;
-
-  constructor(code: TinyAsrErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.code = code;
-  }
-}
-
 /** Errors of the addon start with their kind (src/lib.rs, `Fail`). */
 function named(e: unknown): unknown {
   const m = e instanceof Error ? /^(MODEL|LANGUAGE|AUDIO|CLOSED|ENGINE): ([^]*)$/.exec(e.message) : null;
@@ -150,45 +146,159 @@ function pathOf(name: string, path: unknown): string {
   throw new TypeError(`${name} must be a path or a file: URL`);
 }
 
-function settings(model: NativeModel, o: StreamOptions): Settings {
-  const { language, phrases, phraseScore, lowCpu } = o;
+function audioOf(input: AudioInput): string | Uint8Array | Float32Array | Int16Array {
+  return input instanceof Uint8Array || input instanceof Float32Array || input instanceof Int16Array
+    ? input
+    : pathOf("input, if not audio data,", input);
+}
+
+const threadsOf = (o: { threads?: number | undefined }) =>
+  integer("threads", o.threads, 1, 256) ?? Math.min(4, availableParallelism());
+const rateOf = (o: { sampleRate?: number | undefined }) => integer("sampleRate", o.sampleRate, 4000, 384000) ?? 16000;
+
+/** Runs a call of the addon that a signal can stop. */
+function cancellable<T>(signal: AbortSignal | undefined, f: (c: NativeCanceller) => Promise<T>): Promise<T> {
+  const canceller = new native.Canceller();
+  return new Promise<T>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => {
+      canceller.cancel();
+      reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    (async () => f(canceller))()
+      .then(resolve, e => reject(named(e)))
+      .finally(() => signal?.removeEventListener("abort", abort));
+  });
+}
+
+function settings(model: Model, o: StreamOptions): Settings {
+  const { phrases, phraseScore, lowCpu } = o;
   const beam = integer("beam", o.beam, 1, 64);
-  const sampleRate = integer("sampleRate", o.sampleRate, 4000, 384000) ?? 16000;
-  if (language !== undefined && typeof language !== "string") throw new TypeError("language must be a string");
+  const sampleRate = rateOf(o);
+  if (o.language !== undefined && typeof o.language !== "string") throw new TypeError("language must be a string");
   if (phrases !== undefined && !(Array.isArray(phrases) && phrases.every(p => typeof p === "string"))) {
     throw new TypeError("phrases must be an array of strings");
   }
   if (phraseScore !== undefined && !(Number.isFinite(phraseScore) && phraseScore > 0)) {
     throw new RangeError(`phraseScore must be a number above 0, got ${phraseScore}`);
   }
-  const all = call(() => model.languages());
-  const code = call(() => model.resolveLanguage(language ?? (all.length === 1 ? all[0]! : "")));
-  return { language: code, beam, phrases: phrases && [...phrases], phraseScore, sampleRate, lowCpu };
+  const language = o.language === undefined ? model.language : matchLanguage(model.languages, o.language);
+  if (language === undefined) {
+    const what = o.language === undefined ? "give the language to recognize" : `the model does not have "${o.language}"`;
+    throw new TinyAsrError("ERR_LANGUAGE", `${what}; its languages: ${model.languages.join(", ")}`);
+  }
+  return { language, beam, phrases: phrases && [...phrases], phraseScore, sampleRate, lowCpu };
 }
 
-/** Loads the model files. The models take ~100 MB of memory until {@link Model.close} or garbage collection. */
-export async function loadModel(files: ModelFiles, options: LoadOptions = {}): Promise<Model> {
+function packOf(name: string) {
+  const found = findPack(name);
+  if (!found) throw new TinyAsrError("ERR_LANGUAGE", `there is no model for "${name}"; languages: ${languages.join(", ")}`);
+  return found;
+}
+
+/**
+ * Downloads what {@link loadModel} needs for a language (~35 MB), if it is not there yet, and gives the paths. For
+ * images and machines that are to work offline later.
+ */
+export async function downloadModel(language: string, options: ModelOptions = {}): Promise<ModelFiles> {
+  if (typeof language !== "string") throw new TypeError("language must be a string");
+  const { pack } = packOf(language);
+  const [model, vad, paragraphs] = await getFiles([pack, VAD, ...(options.paragraphs ? [PARAGRAPHS] : [])], options);
+  return { model: model!, vad: vad!, paragraphs };
+}
+
+/**
+ * Loads a model. It takes ~100 MB of memory until {@link Model.close} or garbage collection.
+ *
+ * `source`: a language ("en", "pt-BR", see {@link languages}), whose model is downloaded on first use and kept; the
+ * name of a model of several languages ("en-es-it-pt"); or the paths of files of your own, which need no network.
+ */
+export async function loadModel(source: string | ModelFiles, options: LoadOptions = {}): Promise<Model> {
+  const threads = threadsOf(options);
+  const byName = typeof source === "string";
+  const files = byName ? await downloadModel(source, options) : source;
   const model = pathOf("model", files?.model);
   const vad = pathOf("vad", files.vad);
   const paragraphs = files.paragraphs === undefined ? undefined : pathOf("paragraphs", files.paragraphs);
-  const threads = integer("threads", options.threads, 1, 256) ?? Math.min(4, availableParallelism());
+  options.signal?.throwIfAborted();
+  let loaded: NativeModel;
   try {
-    return new Model(await native.loadModel(model, vad, paragraphs, threads));
+    loaded = await native.loadModel(model, vad, paragraphs, threads);
   } catch (e) {
     throw named(e);
   }
+  return new Model(loaded, byName ? packOf(source).language : undefined);
+}
+
+export interface DetectorFiles {
+  /** Path of tinylid, an uncompressed `tinylid.bin`. */
+  detector: string | URL;
+  /** Path of Silero VAD, an uncompressed `silero_vad.onnx`. */
+  vad: string | URL;
+}
+
+export interface DetectOptions extends DownloadOptions {
+  /**
+   * The languages it can be. The fewer, the surer the answer; of variants that only differ in writing ("uz-Latn",
+   * "uz-Cyrl"), the first one given is the answer. Default: {@link languages}.
+   */
+  candidates?: readonly string[] | undefined;
+  /** Sample rate of raw samples in Hz, 4000 to 384000. Default: 16000. WAV files give their own. */
+  sampleRate?: number | undefined;
+  /** Most threads to use. Default: 4, or the number of CPU cores if there are fewer. */
+  threads?: number | undefined;
+  /** Files of your own instead of the downloaded ones. */
+  files?: DetectorFiles | undefined;
+}
+
+export interface DetectedLanguage {
+  /** One of the candidates, or its code in {@link languages}: what {@link loadModel} takes. */
+  language: string;
+  /** How likely it is among the candidates, 0 to 1. Low if the speech is in none of them. */
+  probability: number;
+}
+
+/** Downloads what {@link detectLanguage} needs (6 MB), if it is not there yet, and gives the paths. */
+export async function downloadDetector(options: DownloadOptions = {}): Promise<DetectorFiles> {
+  const [detector, vad] = await getFiles([DETECTOR, VAD], options);
+  return { detector: detector!, vad: vad! };
+}
+
+/**
+ * Tells which language is spoken, from the minute after the speech starts; `null` if there is no speech. Its model is
+ * downloaded on first use. `input` is as for {@link Model.transcribe}.
+ */
+export async function detectLanguage(input: AudioInput, options: DetectOptions = {}): Promise<DetectedLanguage | null> {
+  const { candidates = languages, signal } = options;
+  const threads = threadsOf(options);
+  const sampleRate = rateOf(options);
+  if (!Array.isArray(candidates) || !candidates.length || !candidates.every(c => typeof c === "string" && c.trim())) {
+    throw new TypeError("candidates must be an array of at least one language");
+  }
+  const codes = candidates.map(c => matchLanguage(languages, c) ?? c);
+  const given = audioOf(input);
+  // the download gives the caller time to change the samples
+  const audio = typeof given === "string" || options.files ? given : given.slice();
+  const files = options.files ?? (await downloadDetector(options));
+  const detector = pathOf("files.detector", files.detector);
+  const vad = pathOf("files.vad", files.vad);
+  return cancellable(signal, c => native.detectLanguage(detector, vad, audio, sampleRate, codes, threads, c));
 }
 
 /** Loaded models. Any number of transcriptions and streams can run on one at the same time. */
 export class Model {
   /** Codes of the languages this model recognizes. */
   readonly languages: readonly string[];
+  /** The language used when none is given: the one the model was loaded for, or its only one. */
+  readonly language: string | undefined;
   readonly #native: NativeModel;
 
   /** @internal Use {@link loadModel}. */
-  constructor(model: NativeModel) {
+  constructor(model: NativeModel, language: string | undefined) {
     this.#native = model;
     this.languages = Object.freeze(model.languages());
+    this.language = language ?? (this.languages.length === 1 ? this.languages[0] : undefined);
   }
 
   /**
@@ -197,43 +307,17 @@ export class Model {
    * `input`: the path or `file:` URL of a WAV file, the bytes of one, or raw mono samples (`Float32Array` in -1 to 1,
    * or `Int16Array`) at `sampleRate`. A file is read as it is decoded, so its length does not matter for memory.
    */
-  async transcribe(
-    input: string | URL | Uint8Array | Float32Array | Int16Array,
-    options: RecognitionOptions = {},
-  ): Promise<Transcript> {
-    const { signal } = options;
-    const s = settings(this.#native, options);
-    const audio =
-      input instanceof Uint8Array || input instanceof Float32Array || input instanceof Int16Array
-        ? input
-        : pathOf("input, if not audio data,", input);
-    signal?.throwIfAborted();
-    const canceller = new native.Canceller();
-    const run = async (): Promise<Transcript> => {
-      try {
-        const { words, duration } = await this.#native.transcribe(audio, s, canceller);
-        return { text: joinWords(words), words, language: s.language, duration };
-      } catch (e) {
-        throw named(e);
-      }
-    };
-    if (!signal) return run();
-    return new Promise((resolve, reject) => {
-      const abort = () => {
-        canceller.cancel();
-        reject(signal.reason);
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      run()
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener("abort", abort));
-    });
+  async transcribe(input: AudioInput, options: RecognitionOptions = {}): Promise<Transcript> {
+    const s = settings(this, options);
+    const audio = audioOf(input);
+    const { words, duration } = await cancellable(options.signal, c => this.#native.transcribe(audio, s, c));
+    return { text: joinWords(words), words, language: s.language, duration };
   }
 
   /** Starts a live recognition. */
   stream(options: StreamOptions = {}): LiveStream {
     options.signal?.throwIfAborted();
-    const s = settings(this.#native, options);
+    const s = settings(this, options);
     return new LiveStream(
       call(() => this.#native.stream(s)),
       s,

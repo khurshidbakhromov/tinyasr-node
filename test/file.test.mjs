@@ -179,6 +179,11 @@ test("wrong options are refused", async () => {
   await assert.rejects(loadModel(files, { threads: 0 }), RangeError);
 });
 
+test("tags that mean one of the model's languages are understood", async () => {
+  assert.equal((await model.transcribe(jfk, { language: "en-US" })).language, "en");
+  assert.equal(model.language, undefined);
+});
+
 test("closing a model lets what runs end, and refuses what comes after", async () => {
   const m = await loadModel(files), running = m.transcribe(jfk, en);
   m.close();

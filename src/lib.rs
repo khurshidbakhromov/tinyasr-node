@@ -78,6 +78,13 @@ pub struct FileResult {
     pub duration: f64,
 }
 
+/// The language heard, by its code among the candidates, and its probability among them.
+#[napi(object, object_from_js = false)]
+pub struct Detected {
+    pub language: String,
+    pub probability: f64,
+}
+
 #[napi(object, object_to_js = false)]
 pub struct Settings {
     pub language: String,
@@ -188,42 +195,85 @@ impl Canceller {
     }
 }
 
-/// Where the audio of a transcription comes from.
+/// Audio as JavaScript gives it: the path of a WAV file, mono samples, or the bytes of a WAV file.
+#[napi]
+pub type Audio = Either4<String, Float32Array, Int16Array, Uint8Array>;
+
+/// Audio on its way to a thread; a file is opened there.
 enum Source {
-    Wav(Box<dyn Read + Send>),
+    File(String),
+    Bytes(Vec<u8>),
     Samples(Vec<f32>, u32),
 }
 
-/// Reads all of `source` in blocks of 16 kHz mono; returns its length in seconds.
-fn feed(source: Source, mut to: impl FnMut(&[f32]) -> Outcome<()>) -> Outcome<f64> {
-    const BLOCK_S: usize = 10;
-    let mut total = 0;
-    let rate = match source {
-        Source::Wav(r) => {
-            let mut wav = Wav::open(r).map_err(audio_fail)?;
-            let mut rs = Resampler::new(wav.rate);
-            loop {
-                let x = wav.read(wav.rate as usize * BLOCK_S).map_err(audio_fail)?;
-                if x.is_empty() {
-                    break;
-                }
-                total += x.len();
-                to(&rs.push(x))?;
-            }
-            to(&rs.finish())?;
-            wav.rate
+impl Source {
+    /// Copies what JavaScript may change once the call has returned.
+    fn new(audio: Audio, rate: u32) -> Source {
+        match audio {
+            Either4::A(path) => Source::File(path),
+            Either4::B(x) => Source::Samples(x.iter().map(|&x| audio::clean(x)).collect(), rate),
+            Either4::C(x) => Source::Samples(x.iter().map(|&x| audio::from_i16(x)).collect(), rate),
+            Either4::D(b) => Source::Bytes(b.to_vec()),
         }
+    }
+}
+
+/// Seconds of audio read at a time.
+const BLOCK_S: usize = 10;
+
+/// Whether to go on reading.
+type More = bool;
+
+/// Reads `source` in blocks of 16 kHz mono; returns the length of what was read in seconds.
+fn feed(source: Source, mut to: impl FnMut(&[f32]) -> Outcome<More>) -> Outcome<f64> {
+    match source {
+        Source::File(path) => {
+            let f = File::open(&path).map_err(|e| audio_fail(format!("cannot read {path}: {e}")))?;
+            feed_wav(BufReader::new(f), to).map_err(|e| match e {
+                Fail("AUDIO", why) => audio_fail(format!("{path}: {why}")),
+                e => e,
+            })
+        }
+        Source::Bytes(b) => feed_wav(Cursor::new(b), to),
         Source::Samples(x, rate) => {
+            audio::check_rate(rate).map_err(audio_fail)?;
             let mut rs = Resampler::new(rate);
-            total = x.len();
+            let duration = seconds(x.len(), rate);
             for c in x.chunks(rate as usize * BLOCK_S) {
-                to(&rs.push(c.to_vec()))?;
+                if !to(&rs.push(c.to_vec()))? {
+                    return Ok(duration);
+                }
             }
             to(&rs.finish())?;
-            rate
+            Ok(duration)
         }
-    };
-    Ok((total as f64 / rate as f64 * 1000.0).round() / 1000.0)
+    }
+}
+
+fn feed_wav(r: impl Read, mut to: impl FnMut(&[f32]) -> Outcome<More>) -> Outcome<f64> {
+    let mut wav = Wav::open(r).map_err(audio_fail)?;
+    let mut rs = Resampler::new(wav.rate);
+    let mut total = 0;
+    loop {
+        let x = wav.read(wav.rate as usize * BLOCK_S).map_err(audio_fail)?;
+        if x.is_empty() {
+            to(&rs.finish())?;
+            break;
+        }
+        total += x.len();
+        if !to(&rs.push(x))? {
+            break;
+        }
+    }
+    Ok(seconds(total, wav.rate))
+}
+
+fn seconds(samples: usize, rate: u32) -> f64 {
+    (samples as f64 / rate as f64 * 1000.0).round() / 1000.0
+}
+
+fn aborted() -> Fail {
+    Fail("ABORTED", "the call was cancelled".into())
 }
 
 fn transcribe(m: &tinyasr::Models, source: Source, s: &Settings, stop: &AtomicBool) -> Outcome<FileResult> {
@@ -232,7 +282,7 @@ fn transcribe(m: &tinyasr::Models, source: Source, s: &Settings, stop: &AtomicBo
     let mut out = Vec::new();
     let mut drain = |t: &mut tinyasr::Transcription| loop {
         if stop.load(Ordering::Relaxed) {
-            return Err(Fail("ABORTED", "the transcription was cancelled".into()));
+            return Err(aborted());
         }
         match t.next() {
             Some(ws) => out.extend(ws),
@@ -242,7 +292,7 @@ fn transcribe(m: &tinyasr::Models, source: Source, s: &Settings, stop: &AtomicBo
     // decoded as it is read, so the engine's audio window stays small however long the recording
     let duration = feed(source, |x| {
         t.push(x);
-        drain(&mut t)
+        drain(&mut t).map(|()| true)
     })?;
     t.finish();
     drain(&mut t)?;
@@ -274,53 +324,20 @@ impl NativeModel {
         Ok(self.models()?.langs().into_iter().map(String::from).collect())
     }
 
-    /// The model's own code for a language ("uz": "uz-Latn"); fails if it has none.
-    #[napi]
-    pub fn resolve_language(&self, language: String) -> Result<String> {
-        let m = self.models()?;
-        // a transcription without audio is only a few empty buffers, and checks its language as a session does
-        let t = tinyasr::Transcription::new(&m, &language, 1).map_err(|e| Fail("LANGUAGE", e))?;
-        Ok(t.lang().to_string())
-    }
-
-    /// `input`: the path of a WAV file, its bytes, or mono samples. Bytes and samples are copied before this returns.
     #[napi(ts_return_type = "Promise<FileResult>")]
     pub fn transcribe<'e>(
         &self,
         env: &'e Env,
-        input: Either4<String, Float32Array, Int16Array, Uint8Array>,
+        audio: Audio,
         settings: Settings,
         canceller: &Canceller,
     ) -> Result<Object<'e>> {
         let m = self.models()?;
         let (d, promise): (Deferred<FileResult>, _) = env.create_deferred()?;
         let stop = canceller.flag.clone();
-        let rate = settings.sample_rate;
-        enum Input {
-            Path(String),
-            Ready(Source),
-        }
-        let input = match input {
-            Either4::A(path) => Input::Path(path),
-            Either4::B(x) => Input::Ready(Source::Samples(x.iter().map(|&x| audio::clean(x)).collect(), rate)),
-            Either4::C(x) => Input::Ready(Source::Samples(x.iter().map(|&x| audio::from_i16(x)).collect(), rate)),
-            Either4::D(b) => Input::Ready(Source::Wav(Box::new(Cursor::new(b.to_vec())))),
-        };
+        let source = Source::new(audio, settings.sample_rate);
         start("tinyasr-file", move || {
-            let r = guard(|| {
-                let (source, name) = match input {
-                    Input::Path(p) => {
-                        let f = File::open(&p).map_err(|e| audio_fail(format!("cannot read {p}: {e}")))?;
-                        (Source::Wav(Box::new(BufReader::new(f))), format!("{p}: "))
-                    }
-                    Input::Ready(s) => (s, String::new()),
-                };
-                audio::check_rate(rate).map_err(audio_fail)?;
-                transcribe(&m, source, &settings, &stop).map_err(|e| match e {
-                    Fail("AUDIO", why) => audio_fail(format!("{name}{why}")),
-                    e => e,
-                })
-            });
+            let r = guard(|| transcribe(&m, source, &settings, &stop));
             drop(m);
             settle(d, r);
         })?;
@@ -338,6 +355,68 @@ impl NativeModel {
         start("tinyasr-live", move || live(&m, &settings, rx, &stopped))?;
         Ok(NativeStream { tx: Mutex::new(Some(tx)), stop })
     }
+}
+
+/// Which of `candidates` is spoken: the likeliest, in the minute from where the speech starts. None: no speech, or
+/// tinylid (`model`, tinylid.bin) knows none of them.
+#[napi(ts_return_type = "Promise<Detected | null>")]
+#[allow(clippy::too_many_arguments)] // called from one place, lib/index.ts
+pub fn detect_language<'e>(
+    env: &'e Env,
+    model: String,
+    vad: String,
+    audio: Audio,
+    sample_rate: u32,
+    candidates: Vec<String>,
+    threads: u32,
+    canceller: &Canceller,
+) -> Result<Object<'e>> {
+    let (d, promise): (Deferred<Option<Detected>>, _) = env.create_deferred()?;
+    let stop = canceller.flag.clone();
+    let source = Source::new(audio, sample_rate);
+    start("tinyasr-language", move || {
+        let r = guard(|| {
+            let read = |path: &str| std::fs::read(path).map_err(|e| model_fail(format!("cannot read {path}: {e}")));
+            let mut lid = tinyasr::lid::Model::from_bytes(&read(&model)?)
+                .map_err(|e| model_fail(format!("{e} (loading {model})")))?;
+            lid.set_vad(&read(&vad)?).map_err(|e| model_fail(format!("{e} (loading {vad})")))?;
+            lid.set_threads(threads.max(1) as usize);
+            detect(&lid, source, &candidates, &stop)
+        });
+        settle(d, r);
+    })?;
+    Ok(promise)
+}
+
+fn detect(
+    lid: &tinyasr::lid::Model,
+    source: Source,
+    candidates: &[String],
+    stop: &AtomicBool,
+) -> Outcome<Option<Detected>> {
+    const SECOND: usize = tinyasr::SAMPLE_RATE as usize;
+    let mut x: Vec<f32> = Vec::new();
+    let mut heard = false;
+    feed(source, |block| {
+        if stop.load(Ordering::Relaxed) {
+            return Err(aborted());
+        }
+        x.extend_from_slice(block);
+        if !heard {
+            // the engine listens to the first 30 s of speech: let a long silence or music before it go
+            let first = lid.speech_ranges(&x).and_then(|r| r.first().copied());
+            heard = first.is_some();
+            // the end is kept: speech may have just begun there
+            x.drain(..first.map_or(x.len().saturating_sub(SECOND), |(start, _)| start));
+        }
+        Ok(x.len() < 60 * SECOND)
+    })?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(aborted());
+    }
+    let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    let found = if heard { lid.detect(&x, &candidates) } else { None };
+    Ok(found.map(|(language, p)| Detected { language, probability: num(p) }))
 }
 
 enum Cmd {
