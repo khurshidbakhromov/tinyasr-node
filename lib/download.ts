@@ -175,10 +175,13 @@ async function attempt(url: string, f: RemoteFile, path: string, progress: (n: n
       next(null, chunk);
     },
   });
+  const out = createWriteStream(part, { flags: "wx", flush: true });
+  const closed = new Promise<void>(resolve => out.once("close", resolve));
   try {
     try {
       const body = Readable.fromWeb(r.body as import("node:stream/web").ReadableStream);
-      await pipeline(body, count, createGunzip(), createWriteStream(part, { flags: "wx", flush: true }), { signal });
+      await pipeline(body, count, createGunzip(), out, { signal });
+      await closed; // on disk, before it gets its name
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code?.startsWith("Z_") && code !== "Z_BUF_ERROR") throw new Error(`it is not the model (${why(e)})`, { cause: e });
@@ -189,6 +192,9 @@ async function attempt(url: string, f: RemoteFile, path: string, progress: (n: n
     if (size !== f.size || hash.digest("hex") !== f.sha256) throw new Error("its content is not what it should be (wrong SHA-256)");
     await putInPlace(part, path, f);
   } finally {
+    // when cancelled early it is still being opened, and would come into being after it was removed
+    out.destroy();
+    await closed;
     await rm(part, { force: true });
   }
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -26,14 +26,22 @@ const a = made("a.tzf.gz"), b = made("b.onnx.gz", 1000);
 const send = (res, body) => res.writeHead(200, { "content-length": body.length }).end(body);
 const serve = (req, res) => send(res, req.url.includes("a.tzf") ? a.gz : b.gz);
 
-let tmp, server, answer, requests;
+let tmp, server, answer, requests, round = 0;
 before(async () => {
   tmp = mkdtempSync(join(tmpdir(), "tinyasr-test-"));
-  server = createServer((req, res) => { requests.push(req.url); answer(req, res); });
+  server = createServer((req, res) => {
+    const [, of, url] = /^\/(\d+)(\/.*)$/.exec(req.url);
+    if (+of !== round) return res.destroy(); // sent by a test that is over, which cancelled it
+    requests.push(url);
+    answer(req, res);
+  });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
-  process.env.HF_ENDPOINT = `http://127.0.0.1:${server.address().port}/`;
 });
-beforeEach(() => { requests = []; answer = serve; });
+beforeEach(() => {
+  requests = [];
+  answer = serve;
+  process.env.HF_ENDPOINT = `http://127.0.0.1:${server.address().port}/${++round}/`;
+});
 after(() => {
   server.closeAllConnections();
   server.close();
@@ -123,6 +131,17 @@ test("a signal stops it and nothing is left", async () => {
   await assert.rejects(getFiles([a], { cacheDir, signal: ac.signal }), e => e === reason);
 });
 
+test("nothing is left either when it stops while the file is still being opened", async t => {
+  const cacheDir = folder(), ac = new AbortController(), reason = new Error("enough"), open = fs.open;
+  const opened = new Promise(resolve => t.mock.method(fs, "open", (path, ...rest) => {
+    const done = rest.pop();
+    setTimeout(() => open(path, ...rest, (...result) => { done(...result); resolve(path); }), 100);
+  }));
+  await assert.rejects(getFiles([a], { cacheDir, signal: ac.signal, onProgress: () => ac.abort(reason) }), e => e === reason);
+  assert.match(await opened, /\.part$/);
+  assert.deepEqual(names(cacheDir), []);
+});
+
 test("an error of the progress listener reaches the caller", async () => {
   const cacheDir = folder(), oops = new Error("oops");
   await assert.rejects(getFiles([a, b], { cacheDir, onProgress: () => { throw oops; } }), e => e === oops);
@@ -174,18 +193,19 @@ function filled() {
   return { cacheDir: dir, offline: true };
 }
 
-test("a model by its language, and by its name", async () => {
-  const o = filled();
-  using es = await loadModel("es-MX", o);
+test("a model by its language, and by its name", async t => {
+  const o = filled(), es = await loadModel("es-MX", o);
+  t.after(() => es.close());
   assert.equal(es.language, "es");
   assert.equal((await es.transcribe(jfk, { language: "en" })).text, JFK);
   assert.equal((await es.transcribe(new Float32Array(16000))).language, "es");
   assert.equal(es.stream().language, "es");
-  using all = await loadModel("en-es-it-pt", { ...o, paragraphs: true });
+  const all = await loadModel("en-es-it-pt", { ...o, paragraphs: true });
+  t.after(() => all.close());
   assert.equal(all.language, undefined);
   await assert.rejects(all.transcribe(jfk), code("ERR_LANGUAGE"));
-  const t = await all.transcribe(concat(...Array(6).fill([jfk, new Float32Array(16000)]).flat()), { language: "en" });
-  assert.match(t.text, /\n/);
+  const { text } = await all.transcribe(concat(...Array(6).fill([jfk, new Float32Array(16000)]).flat()), { language: "en" });
+  assert.match(text, /\n/);
   await assert.rejects(loadModel("en", o), failure(/en-ru-uk/));
   await assert.rejects(loadModel("xx", o), code("ERR_LANGUAGE"));
   assert.deepEqual(Object.keys(await downloadModel("it", o)), ["model", "vad", "paragraphs"]);
