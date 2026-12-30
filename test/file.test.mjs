@@ -136,12 +136,14 @@ test("phrases change what is heard, if the beam allows it", async () => {
 });
 
 test("long texts get paragraphs with the paragraph model", async () => {
-  using m = await loadModel({ ...files, paragraphs });
+  const m = await loadModel({ ...files, paragraphs });
   const x = concat(...Array(6).fill([jfk, new Float32Array(16000)]).flat());
   const t = await m.transcribe(x, en);
   assert.match(t.text, /\S\n\n?\S/);
   assert.doesNotMatch(t.text, / \n|\n /);
   assert.equal(t.text.replace(/\n+/g, " "), Array(6).fill(JFK).join(" "));
+  m[Symbol.dispose]();
+  await assert.rejects(m.transcribe(jfk, en), code("ERR_CLOSED"));
 });
 
 test("what is wrong with the audio is said", async () => {

@@ -60,16 +60,18 @@ test("the size of the pieces does not matter", async () => {
 });
 
 test("16-bit samples of another rate, in uneven pieces, reused by the caller", async () => {
-  const s = model.stream({ ...en, sampleRate: 48000 }), x = toInt16(atRate(jfk, 48000)), buffer = new Int16Array(4801);
-  for (let i = 0; i < x.length; i += buffer.length) {
-    const p = x.subarray(i, i + buffer.length);
+  const options = { ...en, sampleRate: 48000 }, x = toInt16(atRate(jfk, 48000)), buffer = new Int16Array(4801);
+  const s = model.stream(options), untouched = model.stream(options);
+  for (const p of pieces(x, buffer.length)) {
+    await untouched.push(p);
     buffer.set(p);
     const pushed = s.push(buffer.subarray(0, p.length));
     buffer.fill(0);
     await pushed;
   }
   const t = await s.finish();
-  assert.equal(t.text, JFK);
+  assert.equal(t.text, (await untouched.finish()).text);
+  assert.equal(t.text.replace("Americans!", "Americans."), JFK); // the mark differs between systems, by a hair
   assert.equal(t.duration, x.length / 48000);
 });
 
@@ -143,16 +145,17 @@ test("an error of a listener during finish rejects it", async () => {
   await assert.rejects(s.finish(), e => e === oops);
 });
 
-test("the paragraph model replaces the text at the end", async () => {
-  using m = await loadModel({ ...files, paragraphs });
+test("the paragraph model replaces the text at the end", async t => {
+  const m = await loadModel({ ...files, paragraphs });
+  t.after(() => m.close());
   const s = m.stream(en), all = record(s);
   await s.push(concat(...Array(6).fill([jfk, new Float32Array(16000)]).flat()));
-  const t = await s.finish();
+  const { text } = await s.finish();
   const replaced = all.filter(e => e.kind === "replace");
   assert.equal(replaced.length, 1);
-  assert.equal(t.text, replaced[0].text);
-  assert.match(t.text, /\S\n\n?\S/);
-  assert.equal(t.text.replace(/\n+/g, " "), joinWords(all.filter(e => e.kind === "commit").flatMap(e => e.words)));
+  assert.equal(text, replaced[0].text);
+  assert.match(text, /\S\n\n?\S/);
+  assert.equal(text.replace(/\n+/g, " "), joinWords(all.filter(e => e.kind === "commit").flatMap(e => e.words)));
 });
 
 test("lowCpu hears the same", async () => {
@@ -165,9 +168,11 @@ test("wrong options and samples are refused", async () => {
   assert.throws(() => model.stream(), code("ERR_LANGUAGE"));
   assert.throws(() => model.stream({ language: "de" }), code("ERR_LANGUAGE"));
   assert.throws(() => model.stream({ ...en, beam: 0 }), RangeError);
-  using s = model.stream(en);
+  const s = model.stream(en);
   await assert.rejects(s.push([0, 0]), TypeError);
   await assert.rejects(s.push(Buffer.alloc(4)), TypeError);
+  s[Symbol.dispose]();
+  await assert.rejects(s.finish(), code("ERR_CLOSED"));
 });
 
 test("a stream outlives the model it was made from", async () => {

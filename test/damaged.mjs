@@ -35,8 +35,8 @@ for (let i = 0; i < count; i++) {
   try {
     if (kind === "detector") await detectLanguage(audio, { files: { detector: path, vad: files.vad } });
     else {
-      using m = await loadModel({ ...files, [kind]: path });
-      await m.transcribe(audio, { language: "en" });
+      const m = await loadModel({ ...files, [kind]: path });
+      try { await m.transcribe(audio, { language: "en" }); } finally { m.close(); }
     }
     result = "worked";
   } catch (e) {

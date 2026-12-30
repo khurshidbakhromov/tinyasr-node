@@ -1,5 +1,5 @@
 // Copies the TinyASR engine source (not its ~1.2 GB of models) into vendor/tinyasr at a pinned commit and applies
-// vendor/patches/*.patch to it.
+// vendor/patches/*.patch to it. Changed files say so at the top, as the engine's license asks.
 // Usage: node scripts/vendor-engine.mjs [commit]   (default: the commit in vendor/tinyasr.commit)
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,6 +27,11 @@ try {
   for (const p of readdirSync(patches).sort()) {
     git("apply", join(patches, p));
     console.log(`applied ${p}`);
+  }
+  const changed = execFileSync("git", ["-C", tmp, "diff", "--name-only"], { encoding: "utf8", env }).trim().split("\n");
+  for (const p of changed.filter(Boolean)) {
+    const path = join(tmp, p);
+    writeFileSync(path, `// Modified for tinyasr-node by vendor/patches; the original is ${REPO}/blob/${commit}/${p}\n${readFileSync(path, "utf8")}`);
   }
   const out = join(vendor, "tinyasr");
   rmSync(out, { recursive: true, force: true });

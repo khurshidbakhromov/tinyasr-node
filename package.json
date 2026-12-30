@@ -1,9 +1,29 @@
 {
   "name": "tinyasr-node",
-  "version": "0.0.0",
+  "version": "0.1.0-beta.0",
   "private": true,
-  "description": "Node.js bindings for TinyASR, on-device speech recognition",
+  "description": "On-device speech recognition for Node.js: files and live audio, 75 languages, no cloud. Bindings for TinyASR.",
+  "keywords": [
+    "speech-to-text",
+    "speech-recognition",
+    "asr",
+    "stt",
+    "transcription",
+    "transcribe",
+    "streaming",
+    "offline",
+    "on-device",
+    "multilingual",
+    "language-detection",
+    "tinyasr"
+  ],
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khurshidbakhromov/tinyasr-node.git"
+  },
+  "homepage": "https://github.com/khurshidbakhromov/tinyasr-node#readme",
+  "bugs": "https://github.com/khurshidbakhromov/tinyasr-node/issues",
   "type": "module",
   "exports": {
     ".": {
@@ -15,7 +35,17 @@
     "node": ">=20.19"
   },
   "napi": {
-    "binaryName": "tinyasr"
+    "binaryName": "tinyasr",
+    "targets": [
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl"
+    ]
   },
   "scripts": {
     "build:native": "napi build --platform --release --js native.cjs --dts native.d.cts",
@@ -23,7 +53,10 @@
     "build": "npm run build:native && npm run build:ts",
     "test": "node --test test/*.test.mjs",
     "pretest": "node test/setup.mjs",
-    "test:panic": "cargo build --release --features panic-test --target-dir target/panic-test && node --test test/panic.mjs"
+    "test:panic": "node --test test/panic.mjs",
+    "build:panic": "napi build --platform --release --features panic-test --target-dir target/panic-test --output-dir panic-test --no-js",
+    "pack:all": "node scripts/pack.mjs",
+    "test:install": "node --test test/install.mjs"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.13.0",

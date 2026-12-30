@@ -1,0 +1,12 @@
+tinyasr-node
+Node.js bindings for TinyASR.
+
+The compiled addon contains the TinyASR engine, https://github.com/dkaraush/tinyasr, under the Apache License 2.0.
+It was changed for this package: the changes are in vendor/patches of the source code, and the changed files say so.
+Two of them are by Timotty (https://github.com/dkaraush/tinyasr/pull/84) and umeshtharukaofficial
+(https://github.com/dkaraush/tinyasr/pull/109).
+
+The other libraries in the addon and their licenses are listed in THIRD-PARTY-LICENSES.txt.
+
+Models are not part of the package. They are downloaded from https://huggingface.co/TelegramMessenger/TinyASR,
+where they are published under the Apache License 2.0.

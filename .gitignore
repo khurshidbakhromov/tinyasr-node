@@ -5,3 +5,5 @@ dist/
 native.cjs
 native.d.cts
 .test-models/
+panic-test/
+packages/

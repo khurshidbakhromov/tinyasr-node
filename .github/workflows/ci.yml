@@ -1,0 +1,172 @@
+name: CI
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { components: "rustfmt, clippy", toolchain: stable }
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked
+      - name: The engine is upstream's with the patches, and the licenses are complete
+        run: |
+          node scripts/vendor-engine.mjs
+          node scripts/licenses.mjs
+          git diff --exit-code
+
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          # glibc 2.17
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, how: --use-napi-cross }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest, how: --use-napi-cross }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, how: -x }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, how: -x }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { targets: "${{ matrix.target }}", toolchain: stable }
+      - if: matrix.how == '-x'
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with: { version: 0.15.2 }
+      - if: matrix.how == '-x'
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
+        with: { tool: cargo-zigbuild }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:native -- --target ${{ matrix.target }} ${{ matrix.how }}
+      - name: Build the addon whose engine panics, for test/panic.mjs
+        run: npm run build:panic -- --target ${{ matrix.target }} ${{ matrix.how }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: tinyasr.*.node
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: panic-${{ matrix.target }}
+          path: panic-test/*.node
+          if-no-files-found: error
+      # the same from every build
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: npm run build:ts
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v7
+        with:
+          name: js
+          path: |
+            dist
+            native.cjs
+            native.d.cts
+          if-no-files-found: error
+
+  test:
+    name: test ${{ matrix.target }}, Node ${{ matrix.node }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 20 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 24 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 26 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, node: 24 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, node: 24 }
+          - { target: aarch64-apple-darwin, os: macos-latest, node: 20 }
+          - { target: aarch64-apple-darwin, os: macos-latest, node: 24 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 20 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 22 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 24 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 26 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, node: 24 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, node: 24, image: "node:24-alpine" }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, node: 24, image: "node:24-alpine" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - if: ${{ !matrix.image }}
+        uses: actions/setup-node@v7
+        with: { node-version: "${{ matrix.node }}" }
+      - uses: actions/download-artifact@v8
+        with: { name: js }
+      - uses: actions/download-artifact@v8
+        with: { name: "addon-${{ matrix.target }}" }
+      - uses: actions/download-artifact@v8
+        with: { name: "panic-${{ matrix.target }}", path: panic-test }
+      - uses: actions/cache@v6
+        with:
+          path: .test-models
+          key: models-${{ hashFiles('lib/models.ts', 'test/setup.mjs') }}
+      - if: ${{ !matrix.image }}
+        shell: bash
+        run: sh scripts/ci-test.sh
+      - if: matrix.image
+        run: docker run --rm -v "$PWD:/project" -w /project ${{ matrix.image }} sh scripts/ci-test.sh
+
+  pack:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: js }
+      - uses: actions/download-artifact@v8
+        with: { pattern: addon-*, path: addons, merge-multiple: true }
+      - run: node scripts/pack.mjs --all addons
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages/*.tgz
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # says on npm which commit and workflow the packages are from
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
+      - uses: actions/download-artifact@v8
+        with: { name: packages, path: packages }
+      - run: node scripts/publish.mjs "$GITHUB_REF_NAME"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

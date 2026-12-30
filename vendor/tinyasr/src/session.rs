@@ -1,3 +1,4 @@
+// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/session.rs
 //! Live recognition: the logic of the web demo's worker (asr/tinyzipf/web/demo_template.html).
 //!
 //! One streaming pass (320 ms chunks) over all the audio gives the live text; the "open" region (after the last

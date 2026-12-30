@@ -1,3 +1,4 @@
+// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/file.rs
 //! A finished recording: only the full-context pass, piece by piece, fed in chunks.
 //!
 //! Audio is fed via [`Transcription::push`] in arbitrary chunks (and ended with [`Transcription::finish`]). Silero VAD
