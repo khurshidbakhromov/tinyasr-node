@@ -1,0 +1,47 @@
+.gitignore
+  s_f7141a701c02b2::t_a33a24308087d9 3,5-6
+bench/compare.mjs
+  s_f7141a701c02b2::t_e53a429007052f 5,24-31,42-49,61-62,93,97,101,109
+lib/index.ts
+  s_f7141a701c02b2::t_cf01a75e576c34 1-361
+package-lock.json
+  s_f7141a701c02b2::t_aaf1e19cc6f5ca 12-14,443-456,1626-1992,2228-2230,2234,2237-2268
+package.json
+  s_f7141a701c02b2::t_002d1a4ff39e43 7-13,15,21-23,27-29
+scripts/vendor-engine.mjs
+  s_f7141a701c02b2::t_4a85878f5ffc03 1-2,5,26-30
+src/audio.rs
+  s_f7141a701c02b2::t_5f53f10d349e2e 1-267
+src/lib.rs
+  s_f7141a701c02b2::t_9ec9cbb14bab65 1-2,9-10,12-13,16,25-26,30-55,63,74-106,129-133,136,139,145,148-151,154-164,171-251,254-255,259-269,272-287,291-293,295-308,311-322,330-339,348-360,366-383,386-388,396-398,402,404,406-407,411-415,419,424-443
+test/audio.mjs
+  s_f7141a701c02b2::t_8f7a5db3ed23dc 1-51
+test/file.test.mjs
+  s_f7141a701c02b2::t_09a2e96aa426db 2-3,5,7-9,11-21,26-39,42-45,48-87,90-97,101-162,165-179,182-188
+test/setup.mjs
+  s_f7141a701c02b2::t_91f0905eb467ba 1-6
+test/stream.test.mjs
+  s_f7141a701c02b2::t_a1fe087dc35fff 1-186
+tsconfig.json
+  s_f7141a701c02b2::t_d0bcadf1b66589 1-16
+vendor/patches/0001-file-chunk-lead-in.patch
+  s_f7141a701c02b2::t_75a85502f14766 1-37
+vendor/tinyasr/src/file.rs
+  s_f7141a701c02b2::t_be6d5752022111 24-26,277-278,280-283
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eee9213b3d0c422ef5e5fd8f823907a62e921ac9",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
