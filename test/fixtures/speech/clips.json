@@ -1,0 +1,37 @@
+[
+  {
+    "language": "es",
+    "text": "Milenios atrás, un hombre llamado Aristarco comentó que el Sistema Solar giraba en torno al Sol.",
+    "source": "es_419/dev/10027710469591428283.wav"
+  },
+  {
+    "language": "de",
+    "text": "Laut Polizei wird der Fahrer des Fahrzeugs, das den Fotografen angefahren hat, wahrscheinlich nicht angeklagt werden.",
+    "source": "de_de/dev/10128878214126221959.wav"
+  },
+  {
+    "language": "ru",
+    "text": "Он сказал, что создал дверной звонок, работающий от WiFi.",
+    "source": "ru_ru/dev/10042203520901241191.wav"
+  },
+  {
+    "language": "zh",
+    "text": "因为远离大陆，哺乳动物无法长途跋涉而来，使得巨龟成为科隆群岛主要的食草动物。",
+    "source": "cmn_hans_cn/dev/10149760684641961155.wav"
+  },
+  {
+    "language": "ja",
+    "text": "多くの場合、海外のギャップイヤーコースに入学することで、帰国後に実際に大学に進学しやすくなります。",
+    "source": "ja_jp/dev/10009621509886822059.wav"
+  },
+  {
+    "language": "ko",
+    "text": "가나안에는 큰 숲이 없었기 때문에 나무가 무척 비쌌다.",
+    "source": "ko_kr/dev/10171268745771502507.wav"
+  },
+  {
+    "language": "ar",
+    "text": "ومع هذا فمعظم الإشارات يتم التعبير عنها باللغة الكاتالونية لأنها وبموجب القانون تعتبر اللغة الرسمية الأولى.",
+    "source": "ar_eg/dev/10138255891586291976.wav"
+  }
+]

@@ -130,8 +130,8 @@ test("a signal cancels, before and during", async () => {
 });
 
 test("phrases change what is heard, if the beam allows it", async () => {
-  const o = { ...en, phrases: ["fellow Armenians"], phraseScore: 6 };
-  assert.match((await model.transcribe(jfk, o)).text, /fellow Armenians/);
+  const o = { ...en, phrases: ["fellow Armenians"], phraseScore: 3 };
+  assert.equal((await model.transcribe(jfk, o)).text, JFK.replace("Americans", "Armenians"));
   assert.equal((await model.transcribe(jfk, { ...o, phrases: [] })).text, JFK);
 });
 

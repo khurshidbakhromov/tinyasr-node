@@ -50,10 +50,13 @@ test("the size of the pieces does not matter", async () => {
   const [a, b] = await Promise.all([jfk.length, 777].map(async n => {
     const s = model.stream(en), all = record(s);
     for (const p of pieces(jfk, n)) await s.push(p);
-    await s.finish();
-    return all;
+    const { words } = await s.finish();
+    assert.deepEqual(all.filter(e => e.kind === "commit").flatMap(e => e.words), words);
+    return words;
   }));
-  assert.deepEqual(a, b);
+  // a busy machine makes fewer drafts, which moves the times a little, so only the words must be the same
+  assert.deepEqual([joinWords(a), joinWords(b)], [JFK, JFK]);
+  a.forEach((w, i) => assert.ok(Math.abs(w.start - b[i].start) < 0.25, `${w.text} ${w.start} ${b[i].start}`));
 });
 
 test("16-bit samples of another rate, in uneven pieces, reused by the caller", async () => {

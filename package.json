@@ -21,7 +21,9 @@
     "build:native": "napi build --platform --release --js native.cjs --dts native.d.cts",
     "build:ts": "tsc -p .",
     "build": "npm run build:native && npm run build:ts",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "pretest": "node test/setup.mjs",
+    "test:panic": "cargo build --release --features panic-test --target-dir target/panic-test && node --test test/panic.mjs"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.13.0",

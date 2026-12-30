@@ -8,6 +8,10 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# for test/panic.mjs, never published
+panic-test = []
+
 [dependencies]
 napi = { version = "3.18", default-features = false, features = ["napi8"] }
 napi-derive = "3.9"

@@ -140,6 +140,13 @@ fn guard<T>(f: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
     })
 }
 
+/// Only in the build that test/panic.mjs makes: the phrase "panic!" stands for a bug in the engine.
+fn panic_if_asked(s: &Settings) {
+    if cfg!(feature = "panic-test") && s.phrases().contains(&"panic!") {
+        panic!("as asked");
+    }
+}
+
 fn settle<T: ToNapiValue + Send + 'static>(d: Deferred<T>, r: Outcome<T>) {
     match r {
         Ok(v) => d.resolve(Box::new(move |_| Ok(v))),
@@ -279,6 +286,7 @@ fn aborted() -> Fail {
 fn transcribe(m: &tinyasr::Models, source: Source, s: &Settings, stop: &AtomicBool) -> Outcome<FileResult> {
     let mut t = tinyasr::Transcription::new(m, &s.language, s.beam()).map_err(|e| Fail("LANGUAGE", e))?;
     t.set_context_phrases(&s.phrases(), s.score());
+    panic_if_asked(s);
     let mut out = Vec::new();
     let mut drain = |t: &mut tinyasr::Transcription| loop {
         if stop.load(Ordering::Relaxed) {
@@ -435,6 +443,7 @@ fn live(m: &tinyasr::Models, settings: &Settings, rx: Receiver<Cmd>, stop: &Atom
         };
         let mut s = tinyasr::Session::new(m, &settings.language, opt).map_err(|e| Fail("LANGUAGE", e))?;
         s.set_context_phrases(&settings.phrases(), settings.score());
+        panic_if_asked(settings);
         Ok(s)
     });
     for cmd in rx {

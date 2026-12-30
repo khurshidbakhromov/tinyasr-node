@@ -4,3 +4,4 @@ dist/
 *.node
 native.cjs
 native.d.cts
+.test-models/
