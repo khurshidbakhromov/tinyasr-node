@@ -273,7 +273,13 @@ impl Transcription<'_> {
         // silence added, no last words lost)
         let share = self.m.asr.has_head();
         loop {
-            let Some(first) = self.speech_from(self.open0) else {
+            let mut first = self.speech_from(self.open0);
+            // At finish, an audible tail the VAD never opened on (e.g. after an internal pause) is still decoded
+            // rather than dropped as silence.
+            if first.is_none() && self.audio_eof && self.audio_slice(self.open0, n).iter().any(|s| s.abs() > 0.02) {
+                first = Some(self.open0);
+            }
+            let Some(first) = first else {
                 if self.audio_eof {
                     // No more speech can follow, so the trailing silence counts toward progress.
                     self.open0 = n;
