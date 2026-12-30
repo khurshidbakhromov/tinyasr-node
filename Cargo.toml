@@ -1,0 +1,25 @@
+[package]
+name = "tinyasr-node"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3.18", default-features = false, features = ["napi8"] }
+napi-derive = "3.9"
+tinyasr = { path = "vendor/tinyasr" }
+
+[build-dependencies]
+napi-build = "2.8"
+
+# Unlike upstream's own profile, panics unwind: a panic in the engine must reject a promise, not end the Node process.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
