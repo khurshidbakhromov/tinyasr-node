@@ -2,7 +2,7 @@
 // Usage: node bench/compare.mjs <native|wasm> <threads> <model.tzf> <silero_vad.onnx> <audio.wav> [upstream .wasm]
 // The WAV must be 16 kHz mono 16-bit. Prints one JSON line.
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { joinWords as text, loadModel } from "../dist/index.js";
 
 const [engine, threads, asr, vad, wav, wasmPath] = process.argv.slice(2);
 const now = () => performance.now();
@@ -21,8 +21,14 @@ function readWav(path) {
 }
 
 async function native() {
-  const m = await createRequire(import.meta.url)("../native.js").loadModel(asr, vad, +threads);
-  return { file: pcm => m.transcribe(pcm, "en"), stream: () => m.stream("en") };
+  const m = await loadModel({ model: asr, vad }, { threads: +threads });
+  return {
+    file: async pcm => (await m.transcribe(pcm, { language: "en" })).words,
+    stream() {
+      const s = m.stream({ language: "en" });
+      return { push: c => s.push(c), finish: async () => (await s.finish()).words };
+    },
+  };
 }
 
 function wasm() {
@@ -33,6 +39,14 @@ function wasm() {
   const pa = put(a), m = x.tinyasr_load(pa, a.length, put(v), v.length, err, 512);
   if (!m) throw new Error("load failed");
   x.tinyasr_dealloc(pa, a.length);
+  // the words of a session's events
+  const done = [];
+  const take = es => {
+    for (const ev of es) {
+      if (ev.type === "commit") done.push(...ev.words);
+      if (ev.type === "replace") done.splice(0, Infinity, ...ev.words);
+    }
+  };
   return {
     file(pcm) {
       const p = put(pcm), f = x.tinyasr_file_new(m, en, 0, err, 512), out = [];
@@ -44,14 +58,13 @@ function wasm() {
     stream() {
       const s = x.tinyasr_session_new(m, en, x.tinyasr_clock(), 0, 0, err, 512);
       return {
-        push(c) { const p = put(c), r = json(x.tinyasr_session_push(s, p, c.length)); x.tinyasr_dealloc(p, c.byteLength); return r; },
-        finish: () => json(x.tinyasr_session_finish(s)),
+        push(c) { const p = put(c), r = json(x.tinyasr_session_push(s, p, c.length)); x.tinyasr_dealloc(p, c.byteLength); take(r); },
+        finish() { take(json(x.tinyasr_session_finish(s))); return done; },
       };
     },
   };
 }
 
-const text = ws => ws.map((w, i) => (i && !w.join ? " " : "") + w.text).join("");
 const round = (x, d = 0) => +x.toFixed(d);
 const pcm = readWav(wav), audio = pcm.length / 16000;
 
@@ -77,16 +90,15 @@ const fileBlockMs = round(gap);
 
 watch();
 t = now();
-const s = await e.stream(), done = [];
+const s = e.stream();
 let worst = 0;
-const take = es => { for (const ev of es) { if (ev.type === "commit") done.push(...ev.words); if (ev.type === "replace") done.splice(0, Infinity, ...ev.words); } };
 for (let i = 0; i < pcm.length; i += CHUNK) {
   const a = now();
-  take(await s.push(pcm.slice(i, i + CHUNK)));
+  await s.push(pcm.slice(i, i + CHUNK));
   worst = Math.max(worst, now() - a);
   await turn();
 }
-take(await s.finish());
+const liveText = text(await s.finish());
 const liveS = (now() - t) / 1000;
 await turn();
 watching = false;
@@ -94,5 +106,5 @@ watching = false;
 console.log(JSON.stringify({
   engine, threads: +threads, audioS: round(audio, 1), loadMs, fileS: round(fileS, 2), fileX: round(audio / fileS), fileBlockMs,
   liveS: round(liveS, 2), liveX: round(audio / liveS, 1), worstPushMs: round(worst), liveBlockMs: round(gap),
-  rssMB: round(process.memoryUsage().rss / 1e6), fileText, liveText: text(done),
+  rssMB: round(process.memoryUsage().rss / 1e6), fileText, liveText,
 }));

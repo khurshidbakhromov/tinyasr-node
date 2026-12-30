@@ -21,6 +21,9 @@ use crate::{Models, Word};
 
 /// Frames of silence that end a sentence.
 const LONG: usize = 75;
+/// Frames of silence (1 s) kept before speech the VAD has not flagged yet: what `compress` keeps before a piece's first
+/// speech when the audio is given whole.
+const LEAD: usize = 25;
 /// Maximum left context frames a subsequent piece may request (4 s).
 const MAX_CTX: usize = (4 * SR / FR) as usize;
 
@@ -271,9 +274,13 @@ impl Transcription<'_> {
         let share = self.m.asr.has_head();
         loop {
             let Some(first) = self.speech_from(self.open0) else {
-                if !self.audio_eof && self.ctx == 0 {
-                    // Discard pure silence behind `open0` so long silent stretches don't grow the buffer.
+                if self.audio_eof {
+                    // No more speech can follow, so the trailing silence counts toward progress.
                     self.open0 = n;
+                } else if self.ctx == 0 {
+                    // Discard pure silence behind `open0` so long silent stretches don't grow the buffer, but not its
+                    // last second: the VAD flags speech late, and speech that has just begun would be cut off.
+                    self.open0 = self.open0.max(n.saturating_sub(LEAD));
                     self.eou_tried_to = 0;
                     self.drain_old();
                 }

@@ -1,7 +1,8 @@
-// Copies the TinyASR engine source (not its ~1.2 GB of models) into vendor/tinyasr at a pinned commit.
+// Copies the TinyASR engine source (not its ~1.2 GB of models) into vendor/tinyasr at a pinned commit and applies
+// vendor/patches/*.patch to it.
 // Usage: node scripts/vendor-engine.mjs [commit]   (default: the commit in vendor/tinyasr.commit)
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,11 @@ try {
   git("fetch", "-q", "--depth", "1", "--filter=blob:none", REPO, commit);
   git("sparse-checkout", "set", "--no-cone", "/src/", "/Cargo.toml", "/LICENSE", "/README.md");
   git("checkout", "-q", "FETCH_HEAD");
+  const patches = join(vendor, "patches");
+  for (const p of readdirSync(patches).sort()) {
+    git("apply", join(patches, p));
+    console.log(`applied ${p}`);
+  }
   const out = join(vendor, "tinyasr");
   rmSync(out, { recursive: true, force: true });
   for (const p of ["src", "Cargo.toml", "LICENSE", "README.md"]) cpSync(join(tmp, p), join(out, p), { recursive: true });

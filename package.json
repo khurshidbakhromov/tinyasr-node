@@ -4,19 +4,28 @@
   "private": true,
   "description": "Node.js bindings for TinyASR, on-device speech recognition",
   "license": "Apache-2.0",
-  "main": "native.js",
-  "types": "native.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   },
   "napi": {
     "binaryName": "tinyasr"
   },
   "scripts": {
-    "build": "napi build --platform --release --js native.js --dts native.d.ts",
+    "build:native": "napi build --platform --release --js native.cjs --dts native.d.cts",
+    "build:ts": "tsc -p .",
+    "build": "npm run build:native && npm run build:ts",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "@napi-rs/cli": "^3.13.0"
+    "@napi-rs/cli": "^3.13.0",
+    "@types/node": "^20.19.43",
+    "typescript": "^7.1.2"
   }
 }
