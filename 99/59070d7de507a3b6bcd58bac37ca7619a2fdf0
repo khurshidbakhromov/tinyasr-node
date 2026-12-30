@@ -1,0 +1,21 @@
+lib/download.ts
+  s_f7141a701c02b2::t_d0e1c8cd4acbd2 178-179,183-184,195-197
+test/download.test.mjs
+  s_f7141a701c02b2::t_7299eaaf2dfe2f 4,29,32-37,40-44,134-144,196-198,203-204,207-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9959070d7de507a3b6bcd58bac37ca7619a2fdf0",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
