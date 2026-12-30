@@ -1,0 +1,39 @@
+lib/download.ts
+  s_f7141a701c02b2::t_0a7e6b29b742e3 1-227
+lib/errors.ts
+  s_f7141a701c02b2::t_71bf8d559729d0 1-20
+lib/index.ts
+  s_f7141a701c02b2::t_c6f07224cca461 5-13,45-50,57-58,73-75,149-176,178-179,186-191,194-220,224-225,227,231-286,293-294,298,301,310-314,320
+lib/languages.ts
+  s_f7141a701c02b2::t_596c95e0d57c22 1-54
+lib/models.ts
+  s_f7141a701c02b2::t_a90da83f85019f 1-311
+scripts/update-models.mjs
+  s_f7141a701c02b2::t_cdec393a690d4f 1-103
+src/lib.rs
+  s_f7141a701c02b2::t_2851b368b49fdf 81-87,198-202,204-205,209-235,237,239,241,243-245,248,250-276,285,295,331,338,340,360-421
+test/download.test.mjs
+  s_f7141a701c02b2::t_1535b0d4aaa55e 1-235
+test/file.test.mjs
+  s_f7141a701c02b2::t_6f028991cf66e4 182-186
+test/languages.test.mjs
+  s_f7141a701c02b2::t_7d35ba60a8fa31 1-48
+test/setup.mjs
+  s_f7141a701c02b2::t_9b5ce431f6207a 4,7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cf8433e93e7946097766a61dc1ad2254f37a2720",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
