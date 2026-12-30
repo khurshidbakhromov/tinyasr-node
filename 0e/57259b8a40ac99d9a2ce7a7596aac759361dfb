@@ -1,0 +1,57 @@
+.gitignore
+  s_f7141a701c02b2::t_5c9c73afa922f4 8-9
+LICENSE
+  s_f7141a701c02b2::t_6d5f066e30d619 1-202
+README.md
+  s_f7141a701c02b2::t_1fe1f34c3b0271 1,3-4,6-195
+THIRD-PARTY-LICENSES.txt
+  s_f7141a701c02b2::t_547777c6786a8c 1-343
+scripts/ci-test.sh
+  s_f7141a701c02b2::t_cd7c23f6a24138 1-11
+scripts/licenses.mjs
+  s_f7141a701c02b2::t_c0ee96e454b8c3 1-54
+scripts/pack.mjs
+  s_f7141a701c02b2::t_dde5451840e047 1-53
+scripts/publish.mjs
+  s_f7141a701c02b2::t_0197dd30605fbd 1-36
+scripts/vendor-engine.mjs
+  s_f7141a701c02b2::t_d9c7f1b3cc3507 2,31-35
+test/damaged.mjs
+  s_f7141a701c02b2::t_ec17f7cb2305e0 38-39
+test/file.test.mjs
+  s_f7141a701c02b2::t_ca9ccb9cb00cf0 139,145-146
+test/install.mjs
+  s_f7141a701c02b2::t_201ff1ffc90079 1-60
+test/panic.mjs
+  s_f7141a701c02b2::t_8c5318e2f60cfb 2,4,8-9,17-19,26-28
+test/stream.test.mjs
+  s_f7141a701c02b2::t_724ae5943f5e5e 63-66,73-74,148-150,153,156-158,171,174-175
+vendor/tinyasr/src/file.rs
+  s_f7141a701c02b2::t_3d5e8d8bcfca7a 1
+vendor/tinyasr/src/session.rs
+  s_f7141a701c02b2::t_51dc773f043e11 1
+.github/workflows/ci.yml
+  s_f7141a701c02b2::t_6683a197448fb0 1-172
+NOTICE
+  s_f7141a701c02b2::t_3796554622e55e 1-12
+package-lock.json
+  s_f7141a701c02b2::t_180867bc61148d 3,9,17
+package.json
+  s_f7141a701c02b2::t_81ea074c3072f6 3,5-19,21-26,38-48,56-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0e57259b8a40ac99d9a2ce7a7596aac759361dfb",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
