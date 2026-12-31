@@ -1,0 +1,19 @@
+test/ffmpeg.test.mjs
+  s_bad3c9c5935b48::t_fc768fd69d2fa2 3,27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6b6d3a5138ae2815c4770f66e72a669770281727",
+  "prompts": {},
+  "sessions": {
+    "s_bad3c9c5935b48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34bcf92c-58a5-4ef0-a911-72d951503115",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
