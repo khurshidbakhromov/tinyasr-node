@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { findFfmpeg } from "../dist/ffmpeg.js";
 import { parseAvfoundation, parseDshow, parseSources } from "../dist/microphone.js";
-import { JFK, heard, jfk, jfkUrl, toInt16 } from "./audio.mjs";
+import { JFK_LIVE, heard, jfk, jfkUrl, toInt16 } from "./audio.mjs";
 import { cacheDir } from "./setup.mjs";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -102,33 +102,51 @@ fs.appendFileSync(process.env.LOG, args.join(" ") + "\\n");
 const fail = why => { process.stderr.write("[in#0 @ 0x55] " + why + "\\nTo ignore this\\n"); process.exitCode = 1; };
 switch (process.env.STANDIN) {
   case "nopulse": if (args.includes("pulse")) { fail("Unknown input format: 'pulse'"); break; } // else as "ok"
-  case "ok": process.stdout.write(sound); setInterval(() => {}, 1000); break;
+  case "ok": case "much": {
+    // a pipe holds less than this: ended before the marker, some of the sound would be lost
+    const all = process.env.STANDIN === "much" ? Buffer.concat(Array(20).fill(sound)) : sound;
+    process.on("SIGTERM", () => { fs.writeFileSync(process.env.LOG + ".ended", ""); process.exit(255); });
+    process.stdout.write(all, () => fs.writeFileSync(process.env.LOG + ".sent", ""));
+    setInterval(() => {}, 1000);
+    break;
+  }
   case "none": fail("Error opening input: " + args[args.indexOf("-f") + 1]); break;
   case "unplugged": process.stdout.write(sound, () => fail("No such device")); break;
   case "silence": setInterval(() => process.stdout.write(Buffer.alloc(16000)), 20); break;
 }
 `);
 chmodSync(standIn, 0o755);
-const LINES = heard(JFK);
 const listen = (what, ...args) => {
   const LOG = join(tmp, `${what}.log`);
   writeFileSync(LOG, "");
   return Object.assign(start(["listen", "-l", "en", "--mic", ...args], { FFMPEG_PATH: standIn, STANDIN: what, LOG }), {
     tried: () => readFileSync(LOG, "utf8").trimEnd().split("\n"),
+    /** Whether the stand-in has "sent" all its sound, or was "ended". */
+    has: what => existsSync(`${LOG}.${what}`),
   });
 };
 
 test("records until Ctrl+C, and writes all that was said", { skip: windows }, async () => {
   const o = listen("ok", "--device", "my mic");
-  await until(() => o.stderr, o);
+  await until(() => o.stderr && o.has("sent"), o);
   o.child.kill("SIGINT"); // at once: the sound waiting is recognized
   assert.equal(await o.ended, 0, o.stderr);
-  assert.equal(heard(o.stdout), LINES);
+  assert.match(heard(o.stdout), JFK_LIVE);
   assert.equal(o.stderr, "listening to my mic; Ctrl+C ends it\n");
   const input = process.platform === "darwin" ? "-f avfoundation -i :my mic" : "-f pulse -i my mic";
   assert.deepEqual(o.tried(), [
     `-nostdin -v error ${input} -ac 1 -ar 16000 -c:a pcm_s16le -flush_packets 1 -f s16le -`,
   ]);
+});
+
+test("the second Ctrl+C stops at once", { skip: windows }, async () => {
+  const o = listen("much", "--quiet", "-f", "json");
+  await until(() => o.has("sent"), o);
+  o.child.kill("SIGINT");
+  await until(() => o.has("ended"), o); // minutes of sound still wait to be recognized
+  o.child.kill("SIGINT");
+  assert.deepEqual([await o.ended, o.stderr], [130, ""]);
+  assert.doesNotMatch(o.stdout, /"event":"end"/);
 });
 
 test("without PulseAudio it takes ALSA", { skip: process.platform !== "linux" }, async () => {
@@ -148,7 +166,7 @@ test("what ffmpeg says is the error if there is no sound", { skip: windows }, as
 test("a microphone that goes away: what was said is written, then the error", { skip: windows }, async () => {
   const o = listen("unplugged", "--quiet");
   assert.equal(await o.ended, 1);
-  assert.equal(heard(o.stdout), LINES);
+  assert.match(heard(o.stdout), JFK_LIVE);
   assert.equal(o.stderr, "tinyasr: the recording ended: [in#0] No such device\n");
 });
 
@@ -198,8 +216,7 @@ test("records from PulseAudio", { skip: !(process.platform === "linux" && need) 
       const { event, duration, text } = JSON.parse(o.stdout.trimEnd().split("\n").at(-1));
       assert.equal(event, "end");
       assert.ok(duration > 10.9, `${duration} s of 11 s`);
-      // live, the model now and then misses the second "Ask": when it decodes depends on the machine
-      assert.match(heard(text), /^and so my fellow americans ask not what your country can do for you (ask )?what you can do for your country$/);
+      assert.match(heard(text), JFK_LIVE);
     }
   } finally {
     server.kill();
