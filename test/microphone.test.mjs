@@ -201,7 +201,7 @@ test("records from PulseAudio", { skip: !(process.platform === "linux" && need) 
   const options = { env: { ...process.env, ...env }, stdio: "ignore" };
   const server = spawn("pulseaudio", ["-n", "--daemonize=no", "--exit-idle-time=-1", ...load], options);
   let failed;
-  server.on("error", e => (failed = e));
+  const ended = new Promise(resolve => server.on("exit", resolve).on("error", e => resolve(failed = e)));
   try {
     const listed = () => new Promise(resolve => {
       execFile(process.execPath, [cli, "devices"], options, (e, stdout) => resolve(stdout));
@@ -229,6 +229,7 @@ test("records from PulseAudio", { skip: !(process.platform === "linux" && need) 
       assert.match(heard(text), JFK_LIVE);
     }
   } finally {
-    server.kill();
+    server.kill("SIGKILL");
+    await ended; // while it ends by itself, it makes its folder again
   }
 });
