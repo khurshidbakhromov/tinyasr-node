@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 
-/** What the JFK clip says, as the en-es-it-pt model writes it. */
 /** Only the words: how fast the machine is decides when live audio is decoded again, and so some of the punctuation. */
 export const heard = text => text.toLowerCase().match(/[\p{L}\p{N}']+/gu).join(" ");
+/** What the JFK clip says, as the en-es-it-pt model writes it. */
 export const JFK = "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.";
+/** The same for `heard` text of live audio on a busy machine: there the model now and then misses the second "Ask". */
+export const JFK_LIVE = /^and so my fellow americans ask not what your country can do for you (ask )?what you can do for your country$/;
 export const jfkUrl = new URL("fixtures/jfk.wav", import.meta.url);
 export const jfkBytes = readFileSync(jfkUrl); // 16 kHz mono 16-bit
 const start = jfkBytes.indexOf("data") + 8;

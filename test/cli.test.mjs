@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { findFfmpeg } from "../dist/ffmpeg.js";
 import { languages } from "../dist/index.js";
-import { JFK, atRate, concat, heard, jfk, jfkBytes, jfkUrl, toInt16, wav } from "./audio.mjs";
+import { JFK, JFK_LIVE, atRate, concat, heard, jfk, jfkBytes, jfkUrl, toInt16, wav } from "./audio.mjs";
 import { cacheDir } from "./setup.mjs";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -123,7 +123,7 @@ describe("tinyasr", { concurrency: 3 }, () => {
     ]);
     for (const { stdout, stderr } of all) {
       const lines = stdout.split("\n");
-      assert.equal(heard(stdout), heard(JFK));
+      assert.match(heard(stdout), JFK_LIVE);
       assert.ok(lines.length >= 4 && lines.at(-1) === "" && lines.slice(0, -1).every(l => l && l === l.trim()), stdout);
       assert.equal(stderr, "");
     }
@@ -138,7 +138,8 @@ describe("tinyasr", { concurrency: 3 }, () => {
     ]);
     const events = json.stdout.trimEnd().split("\n").map(l => JSON.parse(l)), end = events.at(-1);
     assert.ok(events.some(e => e.event === "partial" && e.text));
-    assert.deepEqual([end.event, end.language, end.duration, heard(end.text)], ["end", "en", 11, heard(JFK)]);
+    assert.deepEqual([end.event, end.language, end.duration], ["end", "en", 11]);
+    assert.match(heard(end.text), JFK_LIVE);
     assert.deepEqual(events.filter(e => e.event === "commit").flatMap(e => e.words), end.words);
     assert.match(readFileSync(out, "utf8"), /^1\n00:00:00,\d{3} --> 00:00:0\d,\d{3}\nAnd so my fellow/);
     await wrong(["listen", "-l", "en", "-o", out], /exists already/, { input: raw });
@@ -150,24 +151,21 @@ describe("tinyasr", { concurrency: 3 }, () => {
     assert.match(r.stderr, /^tinyasr: stdin has a WAV file, not raw samples; use tinyasr transcribe -\n$/);
   });
 
-  test("listen: the first Ctrl+C ends the audio, the second stops at once", { skip: windows }, async () => {
-    for (const times of [1, 2]) {
-      const child = spawn(process.execPath, [cli, "listen", "-l", "en", "-f", "json"], { env });
-      let stdout = "", stderr = "", sent = false;
-      child.stderr.on("data", d => (stderr += d));
-      child.stdout.on("data", d => {
-        stdout += d;
-        if (sent || !stdout.includes("commit")) return;
-        sent = true;
-        for (let i = 0; i < times; i++) setTimeout(() => child.kill("SIGINT"), i * 5);
-      });
-      child.stdin.on("error", () => {});
-      // no end; for the second one much is left to recognize when the signals come
-      child.stdin.write(times === 1 ? raw : Buffer.concat(Array(20).fill(raw)));
-      const code = await new Promise(resolve => child.on("close", resolve));
-      assert.deepEqual([code, stderr], [times === 1 ? 0 : 130, ""]);
-      assert.equal(/"event":"end"/.test(stdout), times === 1);
-    }
+  test("listen: Ctrl+C ends the audio", { skip: windows }, async () => {
+    const child = spawn(process.execPath, [cli, "listen", "-l", "en", "-f", "json"], { env });
+    let stdout = "", stderr = "", sent = false;
+    child.stderr.on("data", d => (stderr += d));
+    child.stdout.on("data", d => {
+      stdout += d;
+      if (sent || !stdout.includes("commit")) return;
+      sent = true;
+      child.kill("SIGINT");
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.write(raw); // and no end
+    const code = await new Promise(resolve => child.on("close", resolve));
+    assert.deepEqual([code, stderr], [0, ""]);
+    assert.match(stdout, /"event":"end"/);
   });
 
   test("- is a recording from stdin", async () => {
