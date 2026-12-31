@@ -379,7 +379,7 @@ const SILENCE = {
 async function* watched({ audio }: Recording, quiet?: boolean): AsyncGenerator<Buffer> {
   const warn = quiet ? () => {} : say;
   let zeros = 0, slow = false; // bytes of zeros so far, or NaN after other sound
-  // a chunk is all that came while the one before was recognized
+  // before Node 26 a chunk is all that waits, since then the rest is still in the stream
   for await (const chunk of audio as AsyncIterable<Buffer>) {
     zeros = chunk.every(b => !b) ? zeros + chunk.length : NaN;
     if (zeros >= 3 * SECOND) {
@@ -387,7 +387,7 @@ async function* watched({ audio }: Recording, quiet?: boolean): AsyncGenerator<B
       const hint = SILENCE[process.platform as keyof typeof SILENCE] ?? "is it muted?";
       warn(`tinyasr: the microphone gives only silence; ${hint}`);
     }
-    if (!slow && chunk.length > 10 * SECOND) {
+    if (!slow && chunk.length + audio.readableLength > 10 * SECOND) {
       slow = true;
       warn("tinyasr: this machine recognizes slower than you speak; try --low-cpu or --beam 1");
     }
