@@ -75,6 +75,10 @@ test("devices of macOS", () => {
 [AVFoundation indev @ 0x7f8] [1] Someone’s AirPods [2]
 [in#0 @ 0x7f8] Error opening input: Input/output error`;
   assert.deepEqual(parseAvfoundation(text), [{ name: "MacBook Pro Microphone" }, { name: "Someone’s AirPods [2]" }]);
+  const since91 = text.replace("Microphone\n", "Microphone  [uid:BuiltInMicrophoneDevice]\n").replace("[2]\n", "[2]  [uid:AppleUSBAudioEngine:A:B:1] [serial:B]\n");
+  assert.notEqual(since91, text);
+  assert.deepEqual(parseAvfoundation(since91), parseAvfoundation(text));
+  assert.deepEqual(parseAvfoundation(since91.replaceAll("\n", "\r\n")), parseAvfoundation(text));
   assert.deepEqual(parseAvfoundation("Unknown input format: 'avfoundation'"), []);
 });
 
@@ -93,6 +97,7 @@ test("devices of Linux", () => {
 
 test("devices with the real ffmpeg", { skip: !ffmpeg && !need && "ffmpeg is not installed" }, async () => {
   const o = start(["devices"]), code = await o.ended;
+  assert.doesNotMatch(o.stdout, /\[uid:/);
   if (code === 0) assert.match(o.stdout, /^(\S.*\n)+$/);
   else assert.deepEqual([code, o.stdout, o.stderr], [1, "", "tinyasr: no microphone was found\n"]);
 });
@@ -118,6 +123,17 @@ switch (process.env.STANDIN) {
   case "none": fail("Error opening input: " + args[args.indexOf("-f") + 1]); break;
   case "unplugged": process.stdout.write(sound, () => fail("No such device")); break;
   case "silence": setInterval(() => process.stdout.write(Buffer.alloc(16000)), 20); break;
+  // half of the sound, or all of it, as time goes by
+  case "half": case "whole": {
+    const share = process.env.STANDIN === "half" ? 16 : 32, t0 = Date.now();
+    let sent = 0;
+    setInterval(() => {
+      const due = Math.floor((Date.now() - t0) * share / 2) * 2;
+      process.stdout.write(Buffer.alloc(due - sent, 1));
+      sent = due;
+    }, 20);
+    break;
+  }
 }
 `);
 chmodSync(standIn, 0o755);
@@ -186,6 +202,16 @@ test("says if there is only silence", { skip: windows }, async () => {
   o.child.kill("SIGINT");
   assert.deepEqual([await o.ended, o.stdout], [0, ""]);
   assert.equal(o.stderr.match(/only silence/g).length, 1);
+});
+
+test("says if ffmpeg loses sound, as those before 9.1 do on macOS", { skip: process.platform !== "darwin" }, async () => {
+  const LOST = /this ffmpeg loses some of the sound/g;
+  const [half, quiet, whole] = [listen("half"), listen("half", "--quiet"), listen("whole")];
+  await until(() => LOST.test(half.stderr), half);
+  await sleep(1500);
+  for (const o of [half, quiet, whole]) o.child.kill("SIGINT");
+  assert.deepEqual(await Promise.all([half, quiet, whole].map(o => o.ended)), [0, 0, 0]);
+  assert.deepEqual([half, quiet, whole].map(o => o.stderr.match(LOST)?.length ?? 0), [1, 0, 0]);
 });
 
 // GitHub's Windows machines have no microphone. Not elsewhere: it would record

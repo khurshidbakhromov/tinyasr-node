@@ -375,10 +375,10 @@ const SILENCE = {
   win32: "is it muted, or not allowed in Settings > Privacy & security > Microphone?",
 };
 
-/** Passes the sound of the microphone on, and says once if it is only zeros or comes faster than it is recognized. */
-async function* watched({ audio }: Recording, quiet?: boolean): AsyncGenerator<Buffer> {
+/** Passes the sound of the microphone on, and says once if it is only zeros, incomplete, or comes faster than it is recognized. */
+async function* watched({ audio, lossy }: Recording, quiet?: boolean): AsyncGenerator<Buffer> {
   const warn = quiet ? () => {} : say;
-  let zeros = 0, slow = false; // bytes of zeros so far, or NaN after other sound
+  let zeros = 0, slow = false, lost = false; // bytes of zeros so far, or NaN after other sound
   // before Node 26 a chunk is all that waits, since then the rest is still in the stream
   for await (const chunk of audio as AsyncIterable<Buffer>) {
     zeros = chunk.every(b => !b) ? zeros + chunk.length : NaN;
@@ -386,6 +386,11 @@ async function* watched({ audio }: Recording, quiet?: boolean): AsyncGenerator<B
       zeros = NaN;
       const hint = SILENCE[process.platform as keyof typeof SILENCE] ?? "is it muted?";
       warn(`tinyasr: the microphone gives only silence; ${hint}`);
+    }
+    // elsewhere a device may pause, which is no loss
+    if (!lost && process.platform === "darwin" && lossy()) {
+      lost = true;
+      warn("tinyasr: this ffmpeg loses some of the sound, so words will be missing; on macOS use ffmpeg 9.1 or newer");
     }
     if (!slow && chunk.length + audio.readableLength > 10 * SECOND) {
       slow = true;

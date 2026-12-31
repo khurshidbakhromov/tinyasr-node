@@ -76,9 +76,10 @@ installed: in `PATH`, or with its path in `FFMPEG_PATH`. What ffmpeg converts, a
 until it is recognized; an hour converted takes 115 MB.
 
 `listen --mic` records with ffmpeg: from PulseAudio, PipeWire or ALSA on Linux, on Windows from the first microphone
-unless `--device` names another. On macOS the terminal must be allowed to use the microphone. Recording has been tested on
-Linux and Windows, not yet on macOS. Without `--mic` it takes raw mono samples from stdin, `--encoding s16le` (default)
-or `f32le`, at `--rate 16000`.
+unless `--device` names another. On macOS the terminal must be allowed to use the microphone, and ffmpeg must be 9.1 or
+newer: older ones lose most of the sound there. Recording has been tested on Linux, on Windows, and on macOS with a
+virtual microphone. Without `--mic` it takes raw mono samples from stdin, `--encoding s16le` (default) or `f32le`, at
+`--rate 16000`.
 
 Ctrl+C ends the audio and writes the rest; the second time it stops at once. With `-f json`, `listen` writes a line for
 each event, like those of [live audio](#live-audio), and one with `"event":"end"` and the whole text.
@@ -124,8 +125,8 @@ for await (const chunk of mic.stdout) {
 const { text } = await stream.finish();
 ```
 
-On macOS `input` is `["-f", "avfoundation", "-i", ":default"]`, on Windows `["-f", "dshow", "-i", "audio=Name"]`, with a
-name from `ffmpeg -list_devices true -f dshow -i dummy`.
+On macOS `input` is `["-f", "avfoundation", "-i", ":default"]`, with ffmpeg 9.1 or newer, as older ones lose sound. On
+Windows it is `["-f", "dshow", "-i", "audio=Name"]`, with a name from `ffmpeg -list_devices true -f dshow -i dummy`.
 
 ## Languages
 
