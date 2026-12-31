@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { findFfmpeg } from "../dist/ffmpeg.js";
+import { parseAvfoundation, parseDshow, parseSources } from "../dist/microphone.js";
+import { JFK, heard, jfk, jfkUrl, toInt16 } from "./audio.mjs";
+import { cacheDir } from "./setup.mjs";
+
+const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const windows = process.platform === "win32", need = !!process.env.TINYASR_NEED_FFMPEG;
+const tmp = mkdtempSync(join(tmpdir(), "tinyasr-mic-"));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+let ffmpeg;
+try { ffmpeg = findFfmpeg(); } catch {}
+
+/** Starts the command. `ended` gives its exit code. */
+function start(args, env) {
+  const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, TINYASR_CACHE: cacheDir, ...env } });
+  const o = { child, stdout: "", stderr: "", ended: new Promise(resolve => child.on("close", resolve)) };
+  child.stdout.on("data", d => (o.stdout += d));
+  child.stderr.on("data", d => (o.stderr += d));
+  return o;
+}
+
+async function until(what, o) {
+  for (let n = 0; n < 6000; n++) {
+    if (what()) return;
+    if (o.child.exitCode !== null) break;
+    await sleep(5);
+  }
+  assert.fail(`did not happen: ${what}\n${o.stdout}\n${o.stderr}`);
+}
+
+// lists of devices
+
+test("devices of Windows", () => {
+  const now = `[in#0 @ 000001d6] "Integrated Camera" (video)
+[in#0 @ 000001d6]   Alternative name "@device_pnp_\\\\?\\usb#vid_04f2"
+[in#0 @ 000001d6] "Микрофон (Realtek(R) Audio)" (audio)
+[in#0 @ 000001d6]   Alternative name "@device_cm_{33D9A762}\\wave_{8D2F}"
+[in#0 @ 000001d6] "OBS Virtual Camera" (none)
+[in#0 @ 000001d6] "Capture Card" (audio, video)
+[in#0 @ 000001d6] Error opening input: Immediate exit requested
+Error opening input file dummy.`;
+  const names = ["Микрофон (Realtek(R) Audio)", "Capture Card"].map(name => ({ name }));
+  assert.deepEqual(parseDshow(now), names);
+  assert.deepEqual(parseDshow(now.replaceAll("\n", "\r\n")), names);
+  const before5 = `[dshow @ 0000020e] DirectShow video devices (some may be both video and audio devices)
+[dshow @ 0000020e]  "Integrated Camera"
+[dshow @ 0000020e]     Alternative name "@device_pnp_x"
+[dshow @ 0000020e] DirectShow audio devices
+[dshow @ 0000020e]  "Microphone (USB)"
+[dshow @ 0000020e]     Alternative name "@device_cm_y"
+dummy: Immediate exit requested`;
+  assert.deepEqual(parseDshow(before5), [{ name: "Microphone (USB)" }]);
+  assert.deepEqual(parseDshow("[dshow @ 0] Could not enumerate audio only devices (or none found)."), []);
+});
+
+test("devices of macOS", () => {
+  const text = `[AVFoundation indev @ 0x7f8] AVFoundation video devices:
+[AVFoundation indev @ 0x7f8] [0] FaceTime HD Camera
+[AVFoundation indev @ 0x7f8] [1] Capture screen 0
+[AVFoundation indev @ 0x7f8] AVFoundation audio devices:
+[AVFoundation indev @ 0x7f8] [0] MacBook Pro Microphone
+[AVFoundation indev @ 0x7f8] [1] Someone’s AirPods [2]
+[in#0 @ 0x7f8] Error opening input: Input/output error`;
+  assert.deepEqual(parseAvfoundation(text), [{ name: "MacBook Pro Microphone" }, { name: "Someone’s AirPods [2]" }]);
+  assert.deepEqual(parseAvfoundation("Unknown input format: 'avfoundation'"), []);
+});
+
+test("devices of Linux", () => {
+  const text = `Auto-detected sources for pulse:
+  alsa_output.pci.monitor [Monitor of Built-in Audio (HDMI)] (none)
+* alsa_input.pci-0000_00_1f.3 [Built-in Audio Analog Stereo] (none)
+  old [Without a kind]`;
+  assert.deepEqual(parseSources(text), [
+    { name: "alsa_input.pci-0000_00_1f.3", description: "Built-in Audio Analog Stereo" },
+    { name: "alsa_output.pci.monitor", description: "Monitor of Built-in Audio (HDMI)" },
+    { name: "old", description: "Without a kind" },
+  ]);
+  assert.deepEqual(parseSources("Auto-detected sources for pulse:\nCannot list sources: Generic error in an external library"), []);
+});
+
+test("devices with the real ffmpeg", { skip: !ffmpeg && !need && "ffmpeg is not installed" }, async () => {
+  const o = start(["devices"]), code = await o.ended;
+  if (code === 0) assert.match(o.stdout, /^(\S.*\n)+$/);
+  else assert.deepEqual([code, o.stdout, o.stderr], [1, "", "tinyasr: no microphone was found\n"]);
+});
+
+// recording from a stand-in for ffmpeg: never from the microphone of whoever runs the tests
+
+const raw = join(tmp, "jfk.raw"), standIn = join(tmp, "ffmpeg");
+writeFileSync(raw, toInt16(jfk));
+writeFileSync(standIn, `#!${process.execPath}
+const fs = require("node:fs"), args = process.argv.slice(2), sound = fs.readFileSync(${JSON.stringify(raw)});
+fs.appendFileSync(process.env.LOG, args.join(" ") + "\\n");
+const fail = why => { process.stderr.write("[in#0 @ 0x55] " + why + "\\nTo ignore this\\n"); process.exitCode = 1; };
+switch (process.env.STANDIN) {
+  case "nopulse": if (args.includes("pulse")) { fail("Unknown input format: 'pulse'"); break; } // else as "ok"
+  case "ok": process.stdout.write(sound); setInterval(() => {}, 1000); break;
+  case "none": fail("Error opening input: " + args[args.indexOf("-f") + 1]); break;
+  case "unplugged": process.stdout.write(sound, () => fail("No such device")); break;
+  case "silence": setInterval(() => process.stdout.write(Buffer.alloc(16000)), 20); break;
+}
+`);
+chmodSync(standIn, 0o755);
+const LINES = heard(JFK);
+const listen = (what, ...args) => {
+  const LOG = join(tmp, `${what}.log`);
+  writeFileSync(LOG, "");
+  return Object.assign(start(["listen", "-l", "en", "--mic", ...args], { FFMPEG_PATH: standIn, STANDIN: what, LOG }), {
+    tried: () => readFileSync(LOG, "utf8").trimEnd().split("\n"),
+  });
+};
+
+test("records until Ctrl+C, and writes all that was said", { skip: windows }, async () => {
+  const o = listen("ok", "--device", "my mic");
+  await until(() => o.stderr, o);
+  o.child.kill("SIGINT"); // at once: the sound waiting is recognized
+  assert.equal(await o.ended, 0, o.stderr);
+  assert.equal(heard(o.stdout), LINES);
+  assert.equal(o.stderr, "listening to my mic; Ctrl+C ends it\n");
+  const input = process.platform === "darwin" ? "-f avfoundation -i :my mic" : "-f pulse -i my mic";
+  assert.deepEqual(o.tried(), [
+    `-nostdin -v error ${input} -ac 1 -ar 16000 -c:a pcm_s16le -flush_packets 1 -f s16le -`,
+  ]);
+});
+
+test("without PulseAudio it takes ALSA", { skip: process.platform !== "linux" }, async () => {
+  const o = listen("nopulse", "--quiet");
+  await until(() => o.stdout, o);
+  o.child.kill("SIGINT");
+  assert.deepEqual([await o.ended, o.stderr], [0, ""]);
+  assert.deepEqual(o.tried().map(l => l.split(" ").slice(3, 7).join(" ")), ["-f pulse -i default", "-f alsa -i default"]);
+});
+
+test("what ffmpeg says is the error if there is no sound", { skip: windows }, async () => {
+  const o = listen("none"), said = process.platform === "darwin" ? ["avfoundation"] : ["pulse", "alsa"];
+  assert.equal(await o.ended, 1);
+  assert.equal(o.stderr, `tinyasr: cannot record: ${said.map(f => `[in#0] Error opening input: ${f}`).join("; ")}\n`);
+});
+
+test("a microphone that goes away: what was said is written, then the error", { skip: windows }, async () => {
+  const o = listen("unplugged", "--quiet");
+  assert.equal(await o.ended, 1);
+  assert.equal(heard(o.stdout), LINES);
+  assert.equal(o.stderr, "tinyasr: the recording ended: [in#0] No such device\n");
+});
+
+test("says if there is only silence", { skip: windows }, async () => {
+  const o = listen("silence");
+  await until(() => /only silence; .+\n/.test(o.stderr), o);
+  o.child.kill("SIGINT");
+  assert.deepEqual([await o.ended, o.stdout], [0, ""]);
+  assert.equal(o.stderr.match(/only silence/g).length, 1);
+});
+
+// GitHub's Windows machines have no microphone. Not elsewhere: it would record
+test("without a microphone", { skip: !(windows && need && process.env.GITHUB_ACTIONS) }, async () => {
+  const o = start(["listen", "-l", "en", "--mic"]);
+  assert.deepEqual([await o.ended, o.stdout, o.stderr], [1, "", "tinyasr: no microphone was found\n"]);
+});
+
+// a sound server of its own, whose only microphone is what is played on it
+test("records from PulseAudio", { skip: !(process.platform === "linux" && need) }, async () => {
+  const env = { HOME: tmp, XDG_RUNTIME_DIR: tmp, PULSE_RUNTIME_PATH: join(tmp, "pulse"), PULSE_SERVER: `unix:${join(tmp, "pulse", "native")}` };
+  const load = ["module-native-protocol-unix", "module-null-sink sink_name=virtual rate=16000 channels=1"].flatMap(m => ["-L", m]);
+  const options = { env: { ...process.env, ...env }, stdio: "ignore" };
+  const server = spawn("pulseaudio", ["-n", "--daemonize=no", "--exit-idle-time=-1", ...load], options);
+  let failed;
+  server.on("error", e => (failed = e));
+  try {
+    const listed = () => new Promise(resolve => {
+      execFile(process.execPath, [cli, "devices"], options, (e, stdout) => resolve(stdout));
+    });
+    let names = "";
+    for (let n = 0; n < 50 && !names.includes("virtual"); n++) {
+      assert.ok(!failed, failed);
+      await sleep(100);
+      names = await listed();
+    }
+    assert.equal(names, "virtual.monitor\tMonitor of Null Output\n");
+    for (const device of [[], ["--device", "virtual.monitor"]]) {
+      const o = start(["listen", "-l", "en", "--mic", "-f", "json", ...device], env);
+      await until(() => o.stderr.includes("listening"), o);
+      const played = await new Promise(resolve => {
+        execFile("paplay", ["--device=virtual", fileURLToPath(jfkUrl)], options, e => resolve(e));
+      });
+      assert.equal(played, null);
+      await sleep(300);
+      o.child.kill("SIGINT");
+      assert.equal(await o.ended, 0, o.stderr);
+      const { event, duration, text } = JSON.parse(o.stdout.trimEnd().split("\n").at(-1));
+      assert.equal(event, "end");
+      assert.ok(duration > 10.9, `${duration} s of 11 s`);
+      // live, the model now and then misses the second "Ask": when it decodes depends on the machine
+      assert.match(heard(text), /^and so my fellow americans ask not what your country can do for you (ask )?what you can do for your country$/);
+    }
+  } finally {
+    server.kill();
+  }
+});

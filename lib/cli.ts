@@ -9,13 +9,15 @@ import { cleanUpSync, convert, findFfmpeg, save, type Temporary } from "./ffmpeg
 import type { Model, Progress, Transcript, Word } from "./index.js";
 import { findPack, languages } from "./languages.js";
 import type { Encoding, Output } from "./listen.js";
+import { SECOND, devices, record, type Recording } from "./microphone.js";
 import { toSrt, toVtt } from "./subtitles.js";
 
 const HELP = `Usage: tinyasr <command> [options]
 
 Commands:
   transcribe <file...>     write what is said in audio or video files; - reads one from stdin
-  listen -l <language>     write what is said in live audio: raw mono samples from stdin
+  listen -l <language>     write what is said in live audio: the microphone (--mic) or raw mono samples from stdin
+  devices                  list the microphones
   detect <file...>         tell which language is spoken
   download <language...>   download models, to use them offline later
   languages                list the codes of the languages
@@ -37,6 +39,8 @@ Options of transcribe and listen:
       --paragraphs         split long texts into paragraphs; not for listen
 
 Options of listen:
+      --mic                record from the microphone; needs ffmpeg
+      --device <name>      which microphone, a name from tinyasr devices
       --rate <hz>          samples in a second (default: 16000)
       --encoding <name>    s16le (default) or f32le
       --low-cpu            for slow machines: fewer drafts
@@ -64,6 +68,8 @@ const OPTIONS = {
   beam: { type: "string" },
   threads: { type: "string" },
   paragraphs: { type: "boolean" },
+  mic: { type: "boolean" },
+  device: { type: "string" },
   rate: { type: "string" },
   encoding: { type: "string" },
   "low-cpu": { type: "boolean" },
@@ -364,7 +370,30 @@ async function transcribe(files: string[], o: Values): Promise<void> {
   }
 }
 
-/** Recognizes live audio until stdin ends or Ctrl+C, and writes each result as soon as there is one. */
+const SILENCE = {
+  darwin: "allow the terminal to use it in System Settings > Privacy & Security > Microphone",
+  win32: "is it muted, or not allowed in Settings > Privacy & security > Microphone?",
+};
+
+/** Passes the sound of the microphone on, and says once if it is only zeros or comes faster than it is recognized. */
+async function* watched({ audio }: Recording): AsyncGenerator<Buffer> {
+  let zeros = 0, slow = false; // bytes of zeros so far, or NaN after other sound
+  for await (const chunk of audio as AsyncIterable<Buffer>) {
+    zeros = chunk.every(b => !b) ? zeros + chunk.length : NaN;
+    if (zeros >= 3 * SECOND) {
+      zeros = NaN;
+      const hint = SILENCE[process.platform as keyof typeof SILENCE] ?? "is it muted?";
+      say(`tinyasr: the microphone gives only silence; ${hint}`);
+    }
+    if (!slow && audio.readableLength > 10 * SECOND) {
+      slow = true;
+      say("tinyasr: this machine recognizes slower than you speak; try --low-cpu or --beam 1");
+    }
+    yield chunk;
+  }
+}
+
+/** Recognizes live audio until it ends or Ctrl+C, and writes each result as soon as there is one. */
 async function listen(_: string[], o: Values): Promise<void> {
   const format = formatOf(TRANSCRIPTION_FORMATS, o.format), { extension } = format;
   const codes = languagesOf(o.language);
@@ -376,7 +405,12 @@ async function listen(_: string[], o: Values): Promise<void> {
   }
   const sampleRate = number("rate", o.rate), threads = number("threads", o.threads);
   const recognition = { phrases: o.phrase, phraseScore: number("phrase-score", o["phrase-score"]), beam: number("beam", o.beam) };
-  if (process.stdin.isTTY) throw new UsageError("listen reads raw samples from a pipe, and stdin is the terminal");
+  if (o.mic) {
+    if (o.rate !== undefined || o.encoding !== undefined) throw new UsageError("--rate and --encoding are for stdin, not --mic");
+  } else {
+    if (o.device !== undefined) throw new UsageError("--device needs --mic");
+    if (process.stdin.isTTY) throw new UsageError("listen needs --mic, or raw samples from a pipe");
+  }
   const path = (await outputsOf(["-"], o, extension))?.[0];
   const { loadModel } = await library();
   const model = await loadModel(codes[0]!, { ...downloadOptions(o), threads });
@@ -406,13 +440,16 @@ async function listen(_: string[], o: Values): Promise<void> {
     else stream.on("partial", ({ text }) => out.draft(text));
 
     let finishing = false;
+    const mic = o.mic ? await record(o.device, interrupt.signal) : undefined;
+    if (mic && !o.quiet) say(`listening to ${mic.name}; Ctrl+C ends it`);
     finishEarly = () => {
       finishing = true;
-      process.stdin.destroy();
+      if (mic) mic.stop();
+      else process.stdin.destroy();
     };
     try {
       let first = true;
-      for await (const samples of samplesOf(process.stdin, encoding)) {
+      for await (const samples of samplesOf(mic ? watched(mic) : process.stdin, encoding)) {
         const { buffer } = samples;
         if (first && Buffer.from(buffer, 0, Math.min(4, buffer.byteLength)).toString("latin1") === "RIFF") {
           throw new Error("stdin has a WAV file, not raw samples; use tinyasr transcribe -");
@@ -420,7 +457,7 @@ async function listen(_: string[], o: Values): Promise<void> {
         first = false;
         await stream.push(samples);
         await flush();
-        if (finishing) break;
+        if (finishing && !mic) break;
       }
     } catch (e) {
       if (!finishing) throw e; // else it says that stdin ended early
@@ -431,11 +468,19 @@ async function listen(_: string[], o: Values): Promise<void> {
     if (extension === "json") out.write(line({ event: "end", ...t }));
     else if (extension !== "txt") out.write(format.render({ file: "-", ...t }));
     await flush();
+    const failure = mic?.failure();
+    if (failure) throw new Error(`the recording ended: ${failure}`);
   } finally {
     finishEarly = undefined;
     await file?.close();
     model.close();
   }
+}
+
+async function listDevices(): Promise<void> {
+  const found = await devices();
+  if (!found.length) throw new Error("no microphone was found");
+  await print(found.map(d => `${d.name}${d.description ? `\t${d.description}` : ""}\n`).join(""));
 }
 
 async function detect(files: string[], o: Values): Promise<void> {
@@ -484,9 +529,14 @@ const COMMANDS: Record<string, Command> = {
     run: transcribe,
   },
   listen: {
-    options: [...INPUTS, "phrase", "phrase-score", "beam", "rate", "encoding", "low-cpu"],
+    options: [...INPUTS, "phrase", "phrase-score", "beam", "mic", "device", "rate", "encoding", "low-cpu"],
     wants: args => args.length > 0 && "listen takes no files, only samples from stdin",
     run: listen,
+  },
+  devices: {
+    options: [],
+    wants: args => args.length > 0 && "devices takes no arguments",
+    run: listDevices,
   },
   detect: { options: INPUTS, wants: needsFile, run: detect },
   download: {
