@@ -14,13 +14,18 @@ import { cacheDir } from "./setup.mjs";
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const windows = process.platform === "win32", need = !!process.env.TINYASR_NEED_FFMPEG;
 const tmp = mkdtempSync(join(tmpdir(), "tinyasr-mic-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const children = [];
+after(() => {
+  for (const child of children) child.kill("SIGKILL"); // those of a failed test
+  rmSync(tmp, { recursive: true, force: true });
+});
 let ffmpeg;
 try { ffmpeg = findFfmpeg(); } catch {}
 
 /** Starts the command. `ended` gives its exit code. */
 function start(args, env) {
   const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, TINYASR_CACHE: cacheDir, ...env } });
+  children.push(child);
   const o = { child, stdout: "", stderr: "", ended: new Promise(resolve => child.on("close", resolve)) };
   child.stdout.on("data", d => (o.stdout += d));
   child.stderr.on("data", d => (o.stderr += d));
@@ -107,7 +112,7 @@ switch (process.env.STANDIN) {
     const all = process.env.STANDIN === "much" ? Buffer.concat(Array(20).fill(sound)) : sound;
     process.on("SIGTERM", () => { fs.writeFileSync(process.env.LOG + ".ended", ""); process.exit(255); });
     process.stdout.write(all, () => fs.writeFileSync(process.env.LOG + ".sent", ""));
-    setInterval(() => {}, 1000);
+    setTimeout(() => {}, 120_000);
     break;
   }
   case "none": fail("Error opening input: " + args[args.indexOf("-f") + 1]); break;
@@ -119,6 +124,7 @@ chmodSync(standIn, 0o755);
 const listen = (what, ...args) => {
   const LOG = join(tmp, `${what}.log`);
   writeFileSync(LOG, "");
+  for (const what of ["sent", "ended"]) rmSync(`${LOG}.${what}`, { force: true });
   return Object.assign(start(["listen", "-l", "en", "--mic", ...args], { FFMPEG_PATH: standIn, STANDIN: what, LOG }), {
     tried: () => readFileSync(LOG, "utf8").trimEnd().split("\n"),
     /** Whether the stand-in has "sent" all its sound, or was "ended". */
@@ -132,21 +138,25 @@ test("records until Ctrl+C, and writes all that was said", { skip: windows }, as
   o.child.kill("SIGINT"); // at once: the sound waiting is recognized
   assert.equal(await o.ended, 0, o.stderr);
   assert.match(heard(o.stdout), JFK_LIVE);
-  assert.equal(o.stderr, "listening to my mic; Ctrl+C ends it\n");
+  assert.equal(o.stderr.replace(SLOW, ""), "listening to my mic; Ctrl+C ends it\n");
   const input = process.platform === "darwin" ? "-f avfoundation -i :my mic" : "-f pulse -i my mic";
   assert.deepEqual(o.tried(), [
     `-nostdin -v error ${input} -ac 1 -ar 16000 -c:a pcm_s16le -flush_packets 1 -f s16le -`,
   ]);
 });
 
-test("the second Ctrl+C stops at once", { skip: windows }, async () => {
-  const o = listen("much", "--quiet", "-f", "json");
-  await until(() => o.has("sent"), o);
-  o.child.kill("SIGINT");
-  await until(() => o.has("ended"), o); // minutes of sound still wait to be recognized
-  o.child.kill("SIGINT");
-  assert.deepEqual([await o.ended, o.stderr], [130, ""]);
-  assert.doesNotMatch(o.stdout, /"event":"end"/);
+const SLOW = "tinyasr: this machine recognizes slower than you speak; try --low-cpu or --beam 1\n";
+
+test("much sound waits: it says so, but not with --quiet; the second Ctrl+C stops at once", { skip: windows }, async () => {
+  for (const quiet of [false, true]) {
+    const o = listen("much", "-f", "json", ...(quiet ? ["--quiet"] : []));
+    await until(() => o.has("sent") && (quiet ? o.stdout.includes("commit") : o.stderr.includes(SLOW)), o);
+    o.child.kill("SIGINT");
+    await until(() => o.has("ended"), o); // minutes of sound still wait to be recognized
+    o.child.kill("SIGINT");
+    assert.deepEqual([await o.ended, o.stderr.replace(/^listening to .*\n/, "")], [130, quiet ? "" : SLOW]);
+    assert.doesNotMatch(o.stdout, /"event":"end"/);
+  }
 });
 
 test("without PulseAudio it takes ALSA", { skip: process.platform !== "linux" }, async () => {

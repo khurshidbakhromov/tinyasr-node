@@ -376,20 +376,23 @@ const SILENCE = {
 };
 
 /** Passes the sound of the microphone on, and says once if it is only zeros or comes faster than it is recognized. */
-async function* watched({ audio }: Recording): AsyncGenerator<Buffer> {
+async function* watched({ audio }: Recording, quiet?: boolean): AsyncGenerator<Buffer> {
+  const warn = quiet ? () => {} : say;
   let zeros = 0, slow = false; // bytes of zeros so far, or NaN after other sound
+  // a chunk is all that came while the one before was recognized
   for await (const chunk of audio as AsyncIterable<Buffer>) {
     zeros = chunk.every(b => !b) ? zeros + chunk.length : NaN;
     if (zeros >= 3 * SECOND) {
       zeros = NaN;
       const hint = SILENCE[process.platform as keyof typeof SILENCE] ?? "is it muted?";
-      say(`tinyasr: the microphone gives only silence; ${hint}`);
+      warn(`tinyasr: the microphone gives only silence; ${hint}`);
     }
-    if (!slow && audio.readableLength > 10 * SECOND) {
+    if (!slow && chunk.length > 10 * SECOND) {
       slow = true;
-      say("tinyasr: this machine recognizes slower than you speak; try --low-cpu or --beam 1");
+      warn("tinyasr: this machine recognizes slower than you speak; try --low-cpu or --beam 1");
     }
-    yield chunk;
+    // in pieces, so that results do not wait for all of it
+    for (let at = 0; at < chunk.length; at += SECOND) yield chunk.subarray(at, at + SECOND);
   }
 }
 
@@ -449,7 +452,7 @@ async function listen(_: string[], o: Values): Promise<void> {
     };
     try {
       let first = true;
-      for await (const samples of samplesOf(mic ? watched(mic) : process.stdin, encoding)) {
+      for await (const samples of samplesOf(mic ? watched(mic, o.quiet) : process.stdin, encoding)) {
         const { buffer } = samples;
         if (first && Buffer.from(buffer, 0, Math.min(4, buffer.byteLength)).toString("latin1") === "RIFF") {
           throw new Error("stdin has a WAV file, not raw samples; use tinyasr transcribe -");
