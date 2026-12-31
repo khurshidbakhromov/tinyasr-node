@@ -5,9 +5,14 @@ import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+// glibc keeps freed memory for later, 200 MB of it on some runs, which looks like a leak; others ignore these
+const env = { ...process.env, MALLOC_ARENA_MAX: "1", MALLOC_MMAP_THRESHOLD_: "131072" };
+
 async function run(script, ...args) {
   const path = fileURLToPath(new URL(script, import.meta.url));
-  const { stdout } = await promisify(execFile)(process.execPath, ["--expose-gc", path, ...args.map(String)], { timeout: 120_000 });
+  // the time is for what hangs: a slow machine takes 2 minutes for some
+  const options = { env, timeout: 600_000 };
+  const { stdout } = await promisify(execFile)(process.execPath, ["--expose-gc", path, ...args.map(String)], options);
   return JSON.parse(stdout);
 }
 

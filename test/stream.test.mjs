@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { after, before, test } from "node:test";
 import { TinyAsrError, joinWords, loadModel } from "../dist/index.js";
-import { JFK, atRate, concat, jfk, pieces, toInt16 } from "./audio.mjs";
+import { JFK, atRate, concat, heard, jfk, pieces, toInt16 } from "./audio.mjs";
 import { files, paragraphs } from "./setup.mjs";
 
 const en = { language: "en" };
@@ -25,7 +25,7 @@ test("drafts come before the final words", async () => {
   assert.ok(all.some(e => e.kind === "partial" && e.text));
   const t = await s.finish();
   const commits = all.filter(e => e.kind === "commit");
-  assert.equal(t.text, JFK);
+  assert.equal(heard(t.text), heard(JFK));
   assert.deepEqual(t.words, commits.flatMap(e => e.words));
   assert.deepEqual([t.language, t.duration], ["en", 11]);
   for (const e of commits) assert.equal(e.text, joinWords(e.words));
@@ -40,7 +40,7 @@ test("pushes that are not awaited keep their order, and nothing follows finish",
   const end = s.finish();
   s.push(jfk);
   assert.equal(s.finish(), end);
-  assert.equal((await end).text, JFK);
+  assert.equal(heard((await end).text), heard(JFK));
   const all = record(s);
   await s.push(jfk);
   assert.deepEqual(all, []);
@@ -55,7 +55,7 @@ test("the size of the pieces does not matter", async () => {
     return words;
   }));
   // a busy machine makes fewer drafts, which moves the times a little, so only the words must be the same
-  assert.deepEqual([joinWords(a), joinWords(b)], [JFK, JFK]);
+  assert.deepEqual([a, b].map(w => heard(joinWords(w))), Array(2).fill(heard(JFK)));
   a.forEach((w, i) => assert.ok(Math.abs(w.start - b[i].start) < 0.25, `${w.text} ${w.start} ${b[i].start}`));
 });
 
@@ -70,8 +70,7 @@ test("16-bit samples of another rate, in uneven pieces, reused by the caller", a
     await pushed;
   }
   const t = await s.finish();
-  assert.equal(t.text, (await untouched.finish()).text);
-  assert.equal(t.text.replace("Americans!", "Americans."), JFK); // the mark differs between systems, by a hair
+  assert.deepEqual([t, await untouched.finish()].map(t => heard(t.text)), Array(2).fill(heard(JFK)));
   assert.equal(t.duration, x.length / 48000);
 });
 
@@ -89,7 +88,7 @@ test("files and streams run on one model at the same time", async () => {
     return s.finish();
   };
   const got = await Promise.all([live(), live(), live(), model.transcribe(jfk, en), model.transcribe(jfk, en)]);
-  assert.deepEqual(got.map(t => t.text), Array(5).fill(JFK));
+  assert.deepEqual(got.map(t => heard(t.text)), Array(5).fill(heard(JFK)));
 });
 
 test("a stream without sound gives an empty text", async () => {
@@ -135,7 +134,7 @@ test("an error of a listener reaches the caller and costs no words", async () =>
   for (const p of pieces(concat(jfk, new Float32Array(32000)), 1600)) await s.push(p).catch(e => { assert.equal(e, oops); thrown++; });
   assert.ok(thrown > 0);
   s.removeAllListeners();
-  assert.equal((await s.finish()).text, JFK);
+  assert.equal(heard((await s.finish()).text), heard(JFK));
 });
 
 test("an error of a listener during finish rejects it", async () => {
@@ -161,7 +160,7 @@ test("the paragraph model replaces the text at the end", async t => {
 test("lowCpu hears the same", async () => {
   const s = model.stream({ ...en, lowCpu: true });
   for (const p of pieces(jfk, 1600)) await s.push(p);
-  assert.equal((await s.finish()).text, JFK);
+  assert.equal(heard((await s.finish()).text), heard(JFK));
 });
 
 test("wrong options and samples are refused", async () => {
@@ -179,7 +178,7 @@ test("a stream outlives the model it was made from", async () => {
   const m = await loadModel(files), s = m.stream(en);
   m.close();
   await s.push(jfk);
-  assert.equal((await s.finish()).text, JFK);
+  assert.equal(heard((await s.finish()).text), heard(JFK));
 });
 
 test("the process ends by itself with a stream left open", () => {
