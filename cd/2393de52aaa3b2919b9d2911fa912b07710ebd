@@ -1,0 +1,19 @@
+README.md
+  s_f7141a701c02b2::t_fc51cedf82e374 80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd2393de52aaa3b2919b9d2911fa912b07710ebd",
+  "prompts": {},
+  "sessions": {
+    "s_f7141a701c02b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49889627-fb26-46e2-868b-c0c50706d286",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
