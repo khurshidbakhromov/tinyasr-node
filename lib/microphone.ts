@@ -26,7 +26,8 @@ export function parseDshow(text: string): Device[] {
 /** The names in what `ffmpeg -f avfoundation -list_devices true` says. */
 export function parseAvfoundation(text: string): Device[] {
   const [, audio = ""] = text.split(/AVFoundation audio devices:/);
-  return [...audio.matchAll(/^\[[^\]]*\] \[\d+\] (.+?)\r?$/gm)].map(m => ({ name: m[1]! }));
+  // since ffmpeg 9.1 their ids follow, which are no part of the names
+  return [...audio.matchAll(/^\[[^\]]*\] \[\d+\] (.+?)(?:  \[uid:.*)?\r?$/gm)].map(m => ({ name: m[1]! }));
 }
 
 /** The names in what `ffmpeg -sources` says; the default one first. */
@@ -91,6 +92,8 @@ export interface Recording {
   audio: Readable;
   /** Why the audio ended, if not because of `stop`. */
   failure(): string | undefined;
+  /** Whether much less sound came than time went by in the first seconds. Undefined until that is known. */
+  lossy(): boolean | undefined;
   /** The device recorded from. */
   name: string;
   /** Ends the recording; what was recorded still comes. */
@@ -124,6 +127,7 @@ function started(child: ChildProcess, signal: AbortSignal): Promise<Omit<Recordi
   return new Promise(resolve => {
     // holds hours: if ffmpeg had to wait for the recognition, sound would be lost
     const audio = new PassThrough({ highWaterMark: 2 ** 30 });
+    let bytes = 0, since = 0, lossy: boolean | undefined;
     let said = "", stopped = false, failure: string | undefined, error: Error | undefined;
     const stop = () => {
       stopped = true;
@@ -132,9 +136,12 @@ function started(child: ChildProcess, signal: AbortSignal): Promise<Omit<Recordi
     signal.addEventListener("abort", stop, { once: true });
     child.on("error", e => (error = e));
     child.stderr!.setEncoding("utf8").on("data", (s: string) => (said = (said + s).slice(-4096)));
-    child.stdout!.on("data", (bytes: Buffer) => {
-      audio.write(bytes);
-      resolve({ audio, stop, failure: () => failure });
+    child.stdout!.on("data", (chunk: Buffer) => {
+      const now = performance.now(), seconds = (now - (since ||= now)) / 1000;
+      bytes += chunk.length;
+      if (seconds >= 4) lossy ??= bytes / SECOND < 0.7 * seconds;
+      audio.write(chunk);
+      resolve({ audio, stop, failure: () => failure, lossy: () => lossy });
     });
     child.on("close", code => {
       signal.removeEventListener("abort", stop);
