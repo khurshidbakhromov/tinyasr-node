@@ -64,8 +64,31 @@ microphone.on("data", samples => stream.push(samples)); // Float32Array or Int16
 const { text, words } = await stream.finish();
 ```
 
-Capturing the microphone is up to you. When audio can come faster than real time, as from a file, await each `push`, or
-it piles up in memory. `lowCpu: true` helps slow machines keep up.
+When audio can come faster than real time, as from a file, await each `push`, or it piles up in memory. `lowCpu: true`
+helps slow machines keep up.
+
+Capturing the microphone is up to you. With ffmpeg, for example, which writes bytes that must be made into samples:
+
+```js
+import { spawn } from "node:child_process";
+
+const input = ["-f", "pulse", "-i", "default"]; // Linux; for others see below
+const mic = spawn("ffmpeg", ["-v", "error", ...input, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]);
+const stream = model.stream();
+stream.on("commit", part => console.log(part.text));
+process.once("SIGINT", () => mic.kill()); // Ctrl+C ends the recording
+
+let rest = Buffer.alloc(0);
+for await (const chunk of mic.stdout) {
+  const bytes = Buffer.concat([rest, chunk]), even = bytes.length - (bytes.length % 2); // a sample has 2 bytes
+  rest = bytes.subarray(even);
+  await stream.push(new Int16Array(new Uint8Array(bytes.subarray(0, even)).buffer));
+}
+const { text } = await stream.finish();
+```
+
+On macOS `input` is `["-f", "avfoundation", "-i", ":default"]`, on Windows `["-f", "dshow", "-i", "audio=Name"]`, with a
+name from `ffmpeg -list_devices true -f dshow -i dummy`.
 
 ## Languages
 
@@ -150,6 +173,8 @@ RUN node -e 'require("tinyasr-node").downloadModel("en")'
 COPY . .
 CMD ["node", "server.js"]
 ```
+
+Put `node_modules` into `.dockerignore`, or `COPY . .` also copies the addon for your own system into the image.
 
 You can also give the paths of unpacked files yourself: `loadModel({ model: "en-ru-uk.tzf", vad: "silero_vad.onnx" })`.
 
