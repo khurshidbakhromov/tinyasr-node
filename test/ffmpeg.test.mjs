@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -24,7 +24,8 @@ const restore = names => {
   for (const k of names) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
 };
 const cwd = process.cwd();
-const tmp = mkdtempSync(join(tmpdir(), "ffmpeg-test-"));
+// the real path, which process.cwd() gives: on macOS the temporary folder is behind a link
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "ffmpeg-test-")));
 /** Where the module makes its folders, so that one left behind is seen. */
 const temp = join(tmp, "temp");
 mkdirSync(temp);
