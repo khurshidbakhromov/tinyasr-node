@@ -39,8 +39,9 @@ jobs:
         include:
           - { target: x86_64-pc-windows-msvc, os: windows-latest }
           - { target: aarch64-pc-windows-msvc, os: windows-latest }
-          - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
+          # both on Intel: GitHub is often short of ARM Macs, which are only needed to test
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: aarch64-apple-darwin, os: macos-15-intel }
           # glibc 2.17
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, how: --use-napi-cross }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest, how: --use-napi-cross }
@@ -92,6 +93,7 @@ jobs:
   test:
     name: test ${{ matrix.target }}, Node ${{ matrix.node }}
     needs: build
+    if: ${{ !cancelled() }} # a build that failed must not hide how the others do
     strategy:
       fail-fast: false
       matrix:
@@ -134,7 +136,7 @@ jobs:
         run: docker run --rm -v "$PWD:/project" -w /project ${{ matrix.image }} sh scripts/ci-test.sh
 
   pack:
-    needs: [lint, test]
+    needs: [lint, build, test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
