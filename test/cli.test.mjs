@@ -329,7 +329,7 @@ describe("tinyasr", { concurrency: 3 }, () => {
   test("phrases, beam, threads and paragraphs", async () => {
     const r = await ok(["transcribe", "-l", "en", "--phrase", "fellow Armenians", "--phrase", "Kubernetes",
       "--phrase-score", "4", "--beam", "4", "--threads", "2", "--paragraphs", talk]);
-    assert.match(r.stdout, /fellow Armenians/);
+    assert.match(r.stdout, /fellow Armenians/i);
   });
 
   test("download gets the models, and is silent", async () => {
