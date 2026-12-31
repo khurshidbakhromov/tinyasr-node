@@ -18,6 +18,8 @@ const jobs = {
     const c = new AbortController(), t = kept.transcribe(jfk, { ...en, signal: c.signal });
     setTimeout(() => c.abort(), 15);
     await t.catch(() => {});
+    // it stops soon after, not at once: on a slow machine many would run at the same time, and need more memory
+    await kept.transcribe(jfk.subarray(0, 16000), en);
   },
   async stream() {
     const s = kept.stream(en);
