@@ -1,0 +1,25 @@
+README.md
+  s_bad3c9c5935b48::t_fe0d620b109c31 79-82,128-129
+lib/cli.ts
+  s_bad3c9c5935b48::t_2008fc4c32dd15 378-379,381,390-394
+lib/microphone.ts
+  s_bad3c9c5935b48::t_d66f6a337a75d8 29-30,95-96,130,139-144
+test/microphone.test.mjs
+  s_bad3c9c5935b48::t_0ad17b9c986519 78-81,100,126-136,207-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4797317df12b3f48418443c472d0c7b432ee995c",
+  "prompts": {},
+  "sessions": {
+    "s_bad3c9c5935b48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34bcf92c-58a5-4ef0-a911-72d951503115",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
