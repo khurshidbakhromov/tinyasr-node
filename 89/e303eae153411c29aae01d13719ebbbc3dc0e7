@@ -1,0 +1,29 @@
+README.md
+  s_71bd6b00367816::t_39bec2122f5abb 80-83,237
+test/cli.test.mjs
+  s_71bd6b00367816::t_ca22c29db74518 332
+test/speech.test.mjs
+  s_71bd6b00367816::t_dfe2022ae958a3 67-75
+vendor/patches/0003-decoder-start.patch
+  s_71bd6b00367816::t_fe1db56f85b171 1-78
+vendor/patches/0004-beam-lost-text.patch
+  s_71bd6b00367816::t_b02ed98353b263 1-71
+vendor/tinyasr/src/model.rs
+  s_71bd6b00367816::t_dac09a3377776e 1,1243-1253,1273-1279,2451-2457,2466-2469,2530-2534,2549,2756-2766,2810-2829
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "89e303eae153411c29aae01d13719ebbbc3dc0e7",
+  "prompts": {},
+  "sessions": {
+    "s_71bd6b00367816": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f63c2303-5a4f-446f-9f8f-e7a82f11d7b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
