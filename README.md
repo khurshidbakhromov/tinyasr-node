@@ -58,6 +58,7 @@ The package has a command, `tinyasr`; `npx tinyasr` runs it in a project that ha
 tinyasr transcribe talk.wav                  # detects the language, then writes the text
 tinyasr transcribe -l en -f json *.wav       # one line of JSON for each file, with the time of every word
 tinyasr transcribe -l en,es -o texts *.wav   # a .txt file for each in the folder texts
+tinyasr transcribe -l en -f srt -o talk.srt talk.wav   # subtitles; also vtt
 tinyasr detect talk.wav                      # which language is spoken
 tinyasr download en --detector               # before going offline
 tinyasr languages                            # the codes

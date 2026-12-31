@@ -111,6 +111,24 @@ describe("tinyasr", { concurrency: 3 }, () => {
     assert.deepEqual([lines[1].text, lines[1].words], ["", []]);
   });
 
+  test("subtitles", async () => {
+    const dir = join(tmp, "subtitles");
+    const [srt, vtt, none] = await Promise.all([
+      ok(["transcribe", "-l", "en", "-f", "srt", talk]),
+      ok(["transcribe", "-l", "en", "-f", "vtt", talk]),
+      ok(["transcribe", "-l", "en", "-f", "srt", silence]),
+      ok(["transcribe", "-l", "en", "-f", "srt", "-o", dir, talk, silence]),
+    ]);
+    const shown = text => text.split("\n").filter(l => /[a-z]{2}/.test(l)).join(" ");
+    assert.match(srt.stdout, /^1\n00:00:0\d,\d{3} --> 00:00:0\d,\d{3}\nAnd so my fellow/);
+    assert.match(vtt.stdout, /^WEBVTT\n\n00:00:0\d\.\d{3} --> 00:00:0\d\.\d{3}\nAnd so my fellow/);
+    assert.equal(heard(shown(srt.stdout)), heard(JFK));
+    assert.equal(heard(shown(vtt.stdout)), heard(JFK));
+    assert.equal(none.stdout, "");
+    assert.equal(readFileSync(join(dir, "jfk.srt"), "utf8"), srt.stdout);
+    assert.equal(readFileSync(join(dir, "silence.srt"), "utf8"), "");
+  });
+
   test("no speech: empty text with a language, a failure without", async () => {
     const [given, unknown, detected] = await Promise.all([
       run(["transcribe", "-l", "en", silence]),
@@ -233,8 +251,10 @@ describe("tinyasr", { concurrency: 3 }, () => {
       [["transcribe", "-l", "klingon", talk], /no language "klingon"/],
       [["transcribe", "-l", "en-es-it-pt", talk], /no language/],
       [["detect", "-l", "en,", talk], /no language ""/],
-      [["transcribe", "-f", "doc", talk], /no format "doc"; formats: text, json/],
+      [["transcribe", "-f", "doc", talk], /no format "doc"; formats: text, json, srt, vtt/],
       [["transcribe", "-f", "toString", talk], /no format/],
+      [["detect", "-f", "srt", talk], /no format "srt"/],
+      [["transcribe", "-f", "srt", talk, broken], /srt of several files needs --output/],
       [["transcribe", "--beam", "wide", talk], /--beam must be a number/],
       [["transcribe", "--threads", "", talk], /--threads must be a number/],
       [["transcribe", "-l", "en", "--beam", "100", talk, talk], /beam must be a whole number/],

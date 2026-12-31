@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { lstat, mkdir, stat, writeFile } from "node:fs/promises";
 import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { Model, Progress } from "./index.js";
+import type { Model, Progress, Word } from "./index.js";
 import { findPack, languages } from "./languages.js";
+import { toSrt, toVtt } from "./subtitles.js";
 
 const HELP = `Usage: tinyasr <command> [options]
 
@@ -17,7 +18,7 @@ Commands:
 
 Options of transcribe and detect:
   -l, --language <codes>   the language, or several to detect among: en or en,es,de (default: detect among all)
-  -f, --format <format>    text (default) or json
+  -f, --format <format>    text (default) or json; for transcribe also srt or vtt, subtitles
   -o, --output <path>      write to a file, or for several inputs into a folder
       --force              overwrite existing files
       --threads <n>        most threads to use (default: up to 4)
@@ -158,18 +159,19 @@ interface Transcription {
   probability?: number | undefined;
   duration: number;
   text: string;
-  words: unknown[];
+  words: Word[];
 }
 
 interface Format<T> {
   extension: string;
   /** What a file gets, and stdout if there is one input. */
   render(result: T): string;
-  /** What stdout gets for the result number `index` of several inputs. Default: as `render`. */
+  /** What stdout gets for the result number `index` of several inputs. Without it, they need --output. */
   listed?(result: T, index: number): string;
 }
 
-const json: Format<object> = { extension: "json", render: result => JSON.stringify(result) + "\n" };
+const line = (result: object) => JSON.stringify(result) + "\n";
+const json: Format<object> = { extension: "json", render: line, listed: line };
 
 const TRANSCRIPTION_FORMATS: Record<string, Format<Transcription>> = {
   text: {
@@ -178,6 +180,8 @@ const TRANSCRIPTION_FORMATS: Record<string, Format<Transcription>> = {
     listed: (t, i) => `${i ? "\n" : ""}== ${t.file} ==\n${t.text}\n`,
   },
   json,
+  srt: { extension: "srt", render: t => toSrt(t.words) },
+  vtt: { extension: "vtt", render: t => toVtt(t.words) },
 };
 
 const DETECTION_FORMATS: Record<string, Format<Detection>> = {
@@ -243,6 +247,9 @@ async function results<T>(
   format: Format<T>,
   recognize: (path: string, file: string) => Promise<T>,
 ): Promise<void> {
+  if (files.length > 1 && !format.listed && o.output === undefined) {
+    throw new UsageError(`${format.extension} of several files needs --output, a folder for them`);
+  }
   const outputs = await outputsOf(files, o, format.extension);
   let printed = 0;
   await each(files, async (file, i) => {
@@ -258,7 +265,7 @@ async function results<T>(
       if (files.length > 1 || path !== o.output) await mkdir(resolve(path, ".."), { recursive: true });
       await writeFile(path, format.render(result), { flag: o.force ? "w" : "wx" });
     } else {
-      await print(files.length > 1 && format.listed ? format.listed(result, printed++) : format.render(result));
+      await print(files.length > 1 ? format.listed!(result, printed++) : format.render(result));
     }
   });
 }
