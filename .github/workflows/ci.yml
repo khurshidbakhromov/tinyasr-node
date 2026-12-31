@@ -107,15 +107,15 @@ jobs:
           - { target: aarch64-apple-darwin, os: macos-latest, node: 24, ffmpeg: brew install ffmpeg }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 20 }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 22 }
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 24, ffmpeg: sudo apt-get update && sudo apt-get install -y ffmpeg }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 24, ffmpeg: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 26 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, node: 24 }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, node: 24, image: "node:24-alpine", ffmpeg: apk add --no-cache ffmpeg }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, node: 24, image: "node:24-alpine", ffmpeg: apk add --no-cache ffmpeg pulseaudio pulseaudio-utils }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, node: 24, image: "node:24-alpine" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      TINYASR_NEED_FFMPEG: ${{ matrix.ffmpeg && '1' }} # fails, instead of skipping, the tests that need it
+      TINYASR_NEED_FFMPEG: ${{ matrix.ffmpeg && '1' }} # fails, instead of skipping, the tests that need it; on Linux also PulseAudio
     steps:
       - uses: actions/checkout@v7
       - if: ${{ !matrix.image }}

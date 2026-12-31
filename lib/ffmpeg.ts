@@ -116,7 +116,7 @@ async function checkInput(path: string): Promise<void> {
 }
 
 /** The last lines of what ffmpeg said, as one. */
-function lastWords(stderr: string): string {
+export function lastWords(stderr: string): string {
   const lines = stderr
     .split(/[\r\n]+/)
     .map(l => l.replace(/ @ (0x)?[0-9a-f]+\]/gi, "]").replace(/[\x00-\x1f\x7f]+/g, " ").trim())

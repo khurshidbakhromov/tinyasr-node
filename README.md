@@ -64,7 +64,8 @@ tinyasr transcribe -l en -f json *.wav       # one line of JSON for each file, w
 tinyasr transcribe -l en,es -o texts *.wav   # a .txt file for each in the folder texts
 tinyasr transcribe -l en -f srt -o talk.srt talk.wav   # subtitles; also vtt
 curl -s https://example.com/talk.mp3 | tinyasr transcribe -   # a recording from stdin
-arecord -t raw -f S16_LE -r 16000 | tinyasr listen -l en   # live audio: a line for each sentence
+tinyasr listen -l en --mic                   # the microphone, with ffmpeg: a line for each sentence
+tinyasr devices                              # the microphones, for --device
 tinyasr detect talk.wav                      # which language is spoken
 tinyasr download en --detector               # before going offline
 tinyasr languages                            # the codes
@@ -74,9 +75,13 @@ It reads WAV files itself, and other audio and video files with [ffmpeg](https:/
 installed: in `PATH`, or with its path in `FFMPEG_PATH`. What ffmpeg converts, and stdin, is kept in a temporary file
 until it is recognized; an hour converted takes 115 MB.
 
-`listen` takes raw mono samples, `--encoding s16le` (default) or `f32le`, at `--rate 16000`. Ctrl+C ends the audio and
-writes the rest; the second time it stops at once. With `-f json` it writes a line for each event, like those of
-[live audio](#live-audio), and one with `"event":"end"` and the whole text.
+`listen --mic` records with ffmpeg: from PulseAudio, PipeWire or ALSA on Linux, on Windows from the first microphone
+unless `--device` names another. On macOS the terminal must be allowed to use the microphone. Recording has been tested on
+Linux only so far. Without `--mic` it takes raw mono samples from stdin, `--encoding s16le` (default) or `f32le`, at
+`--rate 16000`.
+
+Ctrl+C ends the audio and writes the rest; the second time it stops at once. With `-f json`, `listen` writes a line for
+each event, like those of [live audio](#live-audio), and one with `"event":"end"` and the whole text.
 
 `tinyasr --help` lists the options. Existing files are not overwritten without `--force`. In PowerShell write
 `(ls *.wav)` instead of `*.wav`. The exit code is 0 for success, 1 if something failed, 2 for wrong usage and 130 after
