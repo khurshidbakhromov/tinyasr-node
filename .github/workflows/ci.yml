@@ -99,21 +99,23 @@ jobs:
       matrix:
         include:
           - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 20 }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 24 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 24, ffmpeg: choco install ffmpeg -y --no-progress }
           - { target: x86_64-pc-windows-msvc, os: windows-latest, node: 26 }
           - { target: aarch64-pc-windows-msvc, os: windows-11-arm, node: 24 }
           - { target: x86_64-apple-darwin, os: macos-15-intel, node: 24 }
           - { target: aarch64-apple-darwin, os: macos-latest, node: 20 }
-          - { target: aarch64-apple-darwin, os: macos-latest, node: 24 }
+          - { target: aarch64-apple-darwin, os: macos-latest, node: 24, ffmpeg: brew install ffmpeg }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 20 }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 22 }
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 24 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 24, ffmpeg: sudo apt-get update && sudo apt-get install -y ffmpeg }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, node: 26 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, node: 24 }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, node: 24, image: "node:24-alpine" }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, node: 24, image: "node:24-alpine", ffmpeg: apk add --no-cache ffmpeg }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, node: 24, image: "node:24-alpine" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      TINYASR_NEED_FFMPEG: ${{ matrix.ffmpeg && '1' }} # fails, instead of skipping, the tests that need it
     steps:
       - uses: actions/checkout@v7
       - if: ${{ !matrix.image }}
@@ -129,11 +131,14 @@ jobs:
         with:
           path: .test-models
           key: models-${{ hashFiles('lib/models.ts', 'test/setup.mjs') }}
+      - if: ${{ matrix.ffmpeg && !matrix.image }}
+        shell: bash
+        run: ${{ matrix.ffmpeg }}
       - if: ${{ !matrix.image }}
         shell: bash
         run: sh scripts/ci-test.sh
       - if: matrix.image
-        run: docker run --rm -v "$PWD:/project" -w /project ${{ matrix.image }} sh scripts/ci-test.sh
+        run: docker run --rm -e TINYASR_NEED_FFMPEG -v "$PWD:/project" -w /project ${{ matrix.image }} sh -c "${{ matrix.ffmpeg || ':' }} && sh scripts/ci-test.sh"
 
   pack:
     needs: [lint, build, test]

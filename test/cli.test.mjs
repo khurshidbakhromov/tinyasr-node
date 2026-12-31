@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { findFfmpeg } from "../dist/ffmpeg.js";
 import { languages } from "../dist/index.js";
 import { JFK, concat, heard, jfk, jfkBytes, jfkUrl, wav } from "./audio.mjs";
 import { cacheDir } from "./setup.mjs";
@@ -13,10 +15,16 @@ const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const talk = fileURLToPath(jfkUrl);
 const env = { ...process.env, TINYASR_CACHE: cacheDir };
 
-const run = (args, { cwd, script = cli, ...more } = {}) =>
+const windows = process.platform === "win32";
+let ffmpeg;
+try { ffmpeg = findFfmpeg(); } catch {}
+const noFfmpeg = !ffmpeg && !process.env.TINYASR_NEED_FFMPEG && "ffmpeg is not installed";
+
+const run = (args, { cwd, script = cli, input = "", ...more } = {}) =>
   new Promise(resolve => {
-    execFile(process.execPath, [script, ...args], { cwd, env: { ...env, ...more.env }, maxBuffer: 2 ** 26 },
+    const child = execFile(process.execPath, [script, ...args], { cwd, env: { ...env, ...more.env }, maxBuffer: 2 ** 26 },
       (e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr }));
+    child.stdin.on("error", () => {}).end(input); // it may end without reading
   });
 
 /** Runs it, and expects success and nothing but results. */
@@ -102,6 +110,76 @@ describe("tinyasr", { concurrency: 3 }, () => {
     assert.equal(errors.length, 2, r.stderr);
     assert.ok(errors[0].startsWith(`tinyasr: ${broken}: `) && /ffmpeg/.test(errors[0]), errors[0]);
     assert.ok(errors[1].startsWith(`tinyasr: ${join(tmp, "missing.wav")}: `), errors[1]);
+  });
+
+  test("- is a recording from stdin", async () => {
+    const dir = fresh("stdin"), temp = fresh("stdin-temp"), o = { cwd: dir, input: jfkBytes, env: { TMPDIR: temp, TEMP: temp } };
+    const [shown, , empty] = await Promise.all([
+      ok(["transcribe", "-f", "json", "-", "--quiet"], o),
+      ok(["transcribe", "-l", "en", "-o", "out", "-", silence], o),
+      run(["transcribe", "-l", "en", "-"], { ...o, input: "" }),
+      wrong(["detect", "-", talk, "-"], /only once/, o),
+    ]);
+    const t = JSON.parse(shown.stdout);
+    assert.deepEqual([t.file, t.language, heard(t.text)], ["-", "en", heard(JFK)]);
+    assert.equal(heard(readFileSync(join(dir, "out", "stdin.txt"), "utf8")), heard(JFK));
+    assert.deepEqual([empty.code, empty.stdout, empty.stderr], [1, "", "tinyasr: -: it is empty\n"]);
+    assert.deepEqual(readdirSync(temp), []);
+  });
+
+  // A-law is a WAV encoding that the addon does not read
+  const alaw = () => {
+    const bytes = wav([jfk.slice(0, 16000)], { bits: 8 });
+    bytes.writeUInt16LE(6, 20);
+    return bytes;
+  };
+
+  test("without ffmpeg, what needs it fails and says so", async () => {
+    const odd = join(tmp, "alaw.wav"), none = fresh("no-ffmpeg");
+    writeFileSync(odd, alaw());
+    const r = await run(["transcribe", "-l", "en", broken, odd, tmp], { env: { PATH: none, Path: none, FFMPEG_PATH: "" } });
+    assert.deepEqual([r.code, r.stdout], [1, ""]);
+    const [first, second, third] = r.stderr.split("\n");
+    assert.match(first, /broken\.wav: this format needs ffmpeg, which was not found; install it/);
+    assert.match(second, /alaw\.wav: .*encoding/);
+    assert.equal(third, `tinyasr: ${tmp}: it is a folder`);
+  });
+
+  test("other formats, through ffmpeg", { skip: noFfmpeg }, async () => {
+    const dir = fresh("formats"), temp = fresh("formats-temp"), o = { cwd: dir, env: { TMPDIR: temp, TEMP: temp } };
+    const make = (...args) => execFileSync(ffmpeg, ["-nostdin", "-v", "error", "-i", talk, ...args], { cwd: dir });
+    make("-c:a", "pcm_alaw", "alaw.wav");
+    make("-c:a", "aac", "речь 1.mp4");
+    make("-c:a", "flac", "talk.flac");
+    const [all, piped, found, bad] = await Promise.all([
+      ok(["transcribe", "-l", "en", "-f", "json", "alaw.wav", "речь 1.mp4", "talk.flac"], o),
+      ok(["transcribe", "-l", "en", "-"], { ...o, input: readFileSync(join(dir, "речь 1.mp4")) }),
+      ok(["detect", "-l", "en,de", "talk.flac"], o),
+      run(["transcribe", "-l", "en", broken], o),
+    ]);
+    const parsed = all.stdout.trimEnd().split("\n").map(l => JSON.parse(l));
+    assert.deepEqual(parsed.map(t => t.file), ["alaw.wav", "речь 1.mp4", "talk.flac"]);
+    for (const t of parsed) assert.equal(heard(t.text), heard(JFK), t.file);
+    assert.equal(heard(piped.stdout), heard(JFK));
+    assert.equal(found.stdout, "en\n");
+    assert.equal(bad.code, 1);
+    assert.match(bad.stderr, /^tinyasr: .*broken\.wav: ffmpeg failed: .+\n$/);
+    assert.deepEqual(readdirSync(temp), []);
+  });
+
+  test("a signal leaves no temporary file", { skip: windows }, async () => {
+    for (const [signal, ...end] of [["SIGINT", 130, null], ["SIGTERM", null, "SIGTERM"], ["SIGHUP", null, "SIGHUP"]]) {
+      const temp = fresh(`temp-${signal}`);
+      const child = spawn(process.execPath, [cli, "transcribe", "-"], { env: { ...env, TMPDIR: temp } });
+      let said = "";
+      child.stderr.on("data", d => (said += d));
+      const closed = new Promise(resolve => child.on("close", (...how) => resolve(how)));
+      child.stdin.write(jfkBytes.subarray(0, 1000)); // and no end
+      while (!readdirSync(temp).length) await sleep(5);
+      child.kill(signal);
+      assert.deepEqual(await closed, end, said);
+      assert.deepEqual([readdirSync(temp), said], [[], ""]);
+    }
   });
 
   test("json of several files is a line for each", async () => {
@@ -287,7 +365,7 @@ describe("tinyasr", { concurrency: 3 }, () => {
   });
 
   // Windows has no signals to send to a process
-  test("Ctrl+C stops it with 130", { skip: process.platform === "win32" }, async () => {
+  test("Ctrl+C stops it with 130", { skip: windows }, async () => {
     const long = join(tmp, "long.wav");
     writeFileSync(long, wav([concat(...Array(60).fill(jfk))]));
     const child = spawn(process.execPath, [cli, "transcribe", long, talk], { env });

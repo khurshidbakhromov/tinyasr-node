@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // The command line tool. Results go to stdout, everything else to stderr.
-import { readFileSync } from "node:fs";
-import { lstat, mkdir, stat, writeFile } from "node:fs/promises";
+import { createReadStream, readFileSync } from "node:fs";
+import { lstat, mkdir, open, stat, writeFile } from "node:fs/promises";
 import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { TinyAsrError } from "./errors.js";
+import { cleanUpSync, convert, findFfmpeg, save, type Temporary } from "./ffmpeg.js";
 import type { Model, Progress, Word } from "./index.js";
 import { findPack, languages } from "./languages.js";
 import { toSrt, toVtt } from "./subtitles.js";
@@ -11,10 +13,12 @@ import { toSrt, toVtt } from "./subtitles.js";
 const HELP = `Usage: tinyasr <command> [options]
 
 Commands:
-  transcribe <file...>     write what is said in WAV files
+  transcribe <file...>     write what is said in audio or video files; - reads one from stdin
   detect <file...>         tell which language is spoken
   download <language...>   download models, to use them offline later
   languages                list the codes of the languages
+
+WAV files are read directly, others with ffmpeg, which must be installed (in PATH, or its path in FFMPEG_PATH).
 
 Options of transcribe and detect:
   -l, --language <codes>   the language, or several to detect among: en or en,es,de (default: detect among all)
@@ -204,9 +208,9 @@ async function outputsOf(files: string[], o: Values, extension: string): Promise
   const there = await stat(output).catch(() => undefined);
   const folder = files.length > 1 || there?.isDirectory() || /[\\/]$/.test(output);
   if (folder && there && !there.isDirectory()) throw new UsageError(`${output} is not a folder`);
-  const paths = folder ? files.map(f => join(output, `${parse(f).name}.${extension}`)) : [output];
+  const paths = folder ? files.map(f => join(output, `${f === "-" ? "stdin" : parse(f).name}.${extension}`)) : [output];
   const keyOf = (path: string) => resolve(path).toLowerCase();
-  const inputs = new Set(files.map(keyOf));
+  const inputs = new Set(files.filter(f => f !== "-").map(keyOf));
   const taken = new Map<string, string>();
   for (const [i, path] of paths.entries()) {
     const key = keyOf(path), other = taken.get(key);
@@ -220,9 +224,45 @@ async function outputsOf(files: string[], o: Values, extension: string): Promise
   return paths;
 }
 
-/** The path to recognize for an argument, and what removes it afterwards. */
-async function audioOf(file: string): Promise<{ path: string; cleanup(): Promise<void> }> {
-  return { path: file, cleanup: async () => {} };
+async function isWav(path: string): Promise<boolean> {
+  const file = await open(path).catch(() => undefined);
+  try {
+    const head = (await file?.read(Buffer.alloc(12), 0, 12, 0))?.buffer.toString("latin1") ?? "";
+    return /^(RIFF|RF64|BW64)[^]{4}WAVE$/.test(head);
+  } catch {
+    return false; // a folder; convert() says so
+  } finally {
+    await file?.close();
+  }
+}
+
+/** Calls `recognize` with the path of a WAV file with the sound of `file`; "-" is stdin. */
+async function withWav<T>(file: string, recognize: (path: string) => Promise<T>): Promise<T> {
+  const made: Temporary[] = [];
+  const make = async (making: Promise<Temporary>) => {
+    const temporary = await making;
+    made.push(temporary);
+    return temporary.path;
+  };
+  const { signal } = interrupt;
+  try {
+    let path = file;
+    const there = file === "-" ? undefined : await stat(file).catch(() => undefined);
+    if (file === "-") path = await make(save(process.stdin, signal));
+    // a pipe, as from <(command)
+    else if (there && !there.isFile() && !there.isDirectory()) path = await make(save(createReadStream(file), signal));
+    if (await isWav(path)) {
+      try {
+        return await recognize(path);
+      } catch (e) {
+        // an encoding that only ffmpeg knows
+        if (!(e instanceof TinyAsrError && e.code === "ERR_AUDIO" && findFfmpeg())) throw e;
+      }
+    }
+    return await recognize(await make(convert(path, signal)));
+  } finally {
+    for (const temporary of made) await temporary.remove();
+  }
 }
 
 /** Runs `work` for one item after another; one that fails is reported, and the others still run. */
@@ -250,16 +290,14 @@ async function results<T>(
   if (files.length > 1 && !format.listed && o.output === undefined) {
     throw new UsageError(`${format.extension} of several files needs --output, a folder for them`);
   }
+  if (files.includes("-")) {
+    if (files.indexOf("-") !== files.lastIndexOf("-")) throw new UsageError("- can be given only once");
+    if (process.stdin.isTTY) throw new UsageError("- reads a recording from a pipe, and stdin is the terminal");
+  }
   const outputs = await outputsOf(files, o, format.extension);
   let printed = 0;
   await each(files, async (file, i) => {
-    const audio = await audioOf(file);
-    let result: T;
-    try {
-      result = await recognize(audio.path, file);
-    } finally {
-      await audio.cleanup();
-    }
+    const result = await withWav(file, path => recognize(path, file));
     if (outputs) {
       const path = outputs[i]!;
       if (files.length > 1 || path !== o.output) await mkdir(resolve(path, ".."), { recursive: true });
@@ -381,6 +419,13 @@ async function main(): Promise<void> {
   const wrong = command.wants(args, values);
   if (wrong) throw new UsageError(wrong);
   process.on("SIGINT", onInterrupt);
+  process.on("exit", cleanUpSync);
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      cleanUpSync();
+      process.kill(process.pid, signal); // now without a listener: ends it as usual
+    });
+  }
   await command.run(args, values);
 }
 

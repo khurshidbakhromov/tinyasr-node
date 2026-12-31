@@ -59,14 +59,19 @@ tinyasr transcribe talk.wav                  # detects the language, then writes
 tinyasr transcribe -l en -f json *.wav       # one line of JSON for each file, with the time of every word
 tinyasr transcribe -l en,es -o texts *.wav   # a .txt file for each in the folder texts
 tinyasr transcribe -l en -f srt -o talk.srt talk.wav   # subtitles; also vtt
+curl -s https://example.com/talk.mp3 | tinyasr transcribe -   # a recording from stdin
 tinyasr detect talk.wav                      # which language is spoken
 tinyasr download en --detector               # before going offline
 tinyasr languages                            # the codes
 ```
 
-It reads WAV files only; convert others first. `tinyasr --help` lists the options. Existing files are not overwritten
-without `--force`. In PowerShell write `(ls *.wav)` instead of `*.wav`. The exit code is 0 for success, 1 if something
-failed, 2 for wrong usage and 130 after Ctrl+C.
+It reads WAV files itself, and other audio and video files with [ffmpeg](https://ffmpeg.org/download.html), which must be
+installed: in `PATH`, or with its path in `FFMPEG_PATH`. What ffmpeg converts, and stdin, is kept in a temporary file
+until it is recognized; an hour converted takes 115 MB.
+
+`tinyasr --help` lists the options. Existing files are not overwritten without `--force`. In PowerShell write
+`(ls *.wav)` instead of `*.wav`. The exit code is 0 for success, 1 if something failed, 2 for wrong usage and 130 after
+Ctrl+C.
 
 ## Live audio
 
