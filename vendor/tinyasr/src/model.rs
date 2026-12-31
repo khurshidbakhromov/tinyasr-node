@@ -1,3 +1,4 @@
+// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/model.rs
 //! Zipformer2 (icefall, causal) encoder, stateless RNN-T decoder and joiner.
 //!
 //! Activations are row-major `t x channels`. One set of weights runs both ways:
@@ -1239,6 +1240,17 @@ impl Lstm {
     }
 }
 
+/// The decoder context before the first token: a zero row, as training pads it (`F.pad`).
+const NO_TOKEN: u32 = u32::MAX;
+
+fn start_context(context: usize) -> Vec<u32> {
+    let mut ctx = vec![NO_TOKEN; context];
+    if context > 0 {
+        ctx[context - 1] = 0;
+    }
+    ctx
+}
+
 /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
 enum Emb {
     F32(Vec<f32>, usize),
@@ -1258,6 +1270,13 @@ impl Emb {
 
     /// Writes the embedding of token `id` into `out[..d]`.
     fn row_into(&self, id: u32, out: &mut [f32]) {
+        if id == NO_TOKEN {
+            let d = match self {
+                Emb::F32(_, d) | Emb::I8 { d, .. } => *d,
+            };
+            out[..d].fill(0.0);
+            return;
+        }
         let id = id as usize;
         match self {
             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
@@ -2429,7 +2448,13 @@ impl Model {
         let search = || {
             if beam > 1 {
                 if let Some(dur) = &self.dur {
-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
+                    let best = self.beam_tdt(dur, enc, te, lang, beam, ctx);
+                    // The beam compares whole texts. On a short or cut-off clip the words are spread over many
+                    // spellings, each less likely than writing nothing, so its best can be empty where most of the
+                    // probability is on words. Greedy is cheap next to the beam: its text stays if the beam lost most.
+                    let mut dec = Decoding::new(self, lang);
+                    let greedy = self.greedy_tdt(dur, enc, te, lang, &mut dec, 0);
+                    return if lost_text(&best, &greedy) { greedy } else { best };
                 }
                 let mut hyps = self.start_beam(lang);
                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
@@ -2438,7 +2463,10 @@ impl Model {
                         h.logp += cg.finalize(h.ctx);
                     }
                 }
-                return Model::best(&hyps);
+                let best = Model::best(&hyps);
+                let mut dec = Decoding::new(self, lang);
+                let greedy = self.greedy(enc, te, lang, &mut dec, 0);
+                return if lost_text(&best, &greedy) { greedy } else { best };
             }
             let mut dec = Decoding::new(self, lang);
             self.greedy(enc, te, lang, &mut dec, 0)
@@ -2499,6 +2527,11 @@ impl Model {
 
 }
 
+/// Whether a beam search wrote less than half the tokens greedy did.
+fn lost_text(beam: &[Token], greedy: &[Token]) -> bool {
+    beam.len() * 2 < greedy.len()
+}
+
 /// Decoder context (last `context` tokens) and its projected output.
 #[derive(Clone)]
 pub struct Decoding {
@@ -2513,7 +2546,7 @@ pub struct Decoding {
 
 impl Decoding {
     fn new(m: &Model, lang: usize) -> Decoding {
-        let ctx = vec![0; m.context];
+        let ctx = start_context(m.context);
         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
@@ -2721,6 +2754,17 @@ mod tests {
     }
 
     #[test]
+    fn beam_that_lost_most_text() {
+        let toks = |n: u32| (0..n).map(|id| Token { id, frame: id, logp: 0.0 }).collect::<Vec<_>>();
+        let lost = |beam, greedy| lost_text(&toks(beam), &toks(greedy));
+        assert!(lost(0, 1)); // nothing where greedy wrote a word
+        assert!(lost(1, 8)); // a lone quote mark for a sentence
+        assert!(!lost(4, 8));
+        assert!(!lost(8, 6)); // the beam's own text otherwise, also when shorter
+        assert!(!lost(0, 0));
+    }
+
+    #[test]
     fn vad_thresholds_parse() {
         assert_eq!(vad_thresholds(&map(&[])), Ok((0.5, 0.35)));
         assert_eq!(vad_thresholds(&map(&[("vad_on", "0.10"), ("vad_off", "0.06")])), Ok((0.10, 0.06)));
@@ -2762,5 +2806,25 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn start_context_pads_leading_slots_with_zero_embedding() {
+        assert_eq!(start_context(0), Vec::<u32>::new());
+        assert_eq!(start_context(1), vec![0]);
+        assert_eq!(start_context(2), vec![NO_TOKEN, 0]);
+        assert_eq!(start_context(3), vec![NO_TOKEN, NO_TOKEN, 0]);
+
+        let f32_emb = Emb::F32(vec![1.0, 2.0, 3.0, 4.0], 2);
+        let mut out = vec![9.0, 9.0, 9.0];
+        f32_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0, 9.0]);
+        assert_eq!(f32_emb.row(0), vec![1.0, 2.0]);
+
+        let i8_emb = Emb::I8 { q: vec![2, -4, 6, 8], s: vec![0.5, 1.0], d: 2 };
+        let mut out = vec![7.0, 7.0];
+        i8_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0]);
+        assert_eq!(i8_emb.row(0), vec![1.0, -2.0]);
     }
 }
