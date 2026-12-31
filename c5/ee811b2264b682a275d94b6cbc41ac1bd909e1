@@ -1,0 +1,25 @@
+.github/workflows/try-macos.yml
+  s_bad3c9c5935b48::t_870c84b868cc7a 33
+test/try-macos.mjs
+  s_bad3c9c5935b48::t_1ba6e773a63c18 43,47
+try-dist/cli.js
+  s_bad3c9c5935b48::t_e19fbbe939bfa4 1-593
+try-dist/microphone.js
+  s_bad3c9c5935b48::t_1fc83aec141b0e 1-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c5ee811b2264b682a275d94b6cbc41ac1bd909e1",
+  "prompts": {},
+  "sessions": {
+    "s_bad3c9c5935b48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34bcf92c-58a5-4ef0-a911-72d951503115",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
