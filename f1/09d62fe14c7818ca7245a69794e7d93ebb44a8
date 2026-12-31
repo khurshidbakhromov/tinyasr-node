@@ -1,0 +1,29 @@
+.github/workflows/ci.yml
+  s_bad3c9c5935b48::t_6483751ff808ab 102,107,110,113,117-118,134-136,141
+README.md
+  s_bad3c9c5935b48::t_6d11330279d6e0 62,68-74
+lib/cli.ts
+  s_bad3c9c5935b48::t_eade3f933c191b 3-4,7-8,16,21-22,211,213,227-265,293-296,300,422-428
+lib/ffmpeg.ts
+  s_bad3c9c5935b48::t_accb74b4f5197d 1-185
+test/cli.test.mjs
+  s_bad3c9c5935b48::t_a201de7aa5dbe7 2,7,9,18-23,25,27,115-184,368
+test/ffmpeg.test.mjs
+  s_bad3c9c5935b48::t_7c840a39d2dffe 1-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f109d62fe14c7818ca7245a69794e7d93ebb44a8",
+  "prompts": {},
+  "sessions": {
+    "s_bad3c9c5935b48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34bcf92c-58a5-4ef0-a911-72d951503115",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
