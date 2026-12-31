@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { findFfmpeg } from "../dist/ffmpeg.js";
 import { languages } from "../dist/index.js";
-import { JFK, concat, heard, jfk, jfkBytes, jfkUrl, wav } from "./audio.mjs";
+import { JFK, atRate, concat, heard, jfk, jfkBytes, jfkUrl, toInt16, wav } from "./audio.mjs";
 import { cacheDir } from "./setup.mjs";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -110,6 +110,64 @@ describe("tinyasr", { concurrency: 3 }, () => {
     assert.equal(errors.length, 2, r.stderr);
     assert.ok(errors[0].startsWith(`tinyasr: ${broken}: `) && /ffmpeg/.test(errors[0]), errors[0]);
     assert.ok(errors[1].startsWith(`tinyasr: ${join(tmp, "missing.wav")}: `), errors[1]);
+  });
+
+  const raw = Buffer.from(toInt16(jfk).buffer);
+
+  test("listen writes a line for each sentence or pause", async () => {
+    const f32 = Buffer.from(atRate(jfk, 48000).buffer);
+    const all = await Promise.all([
+      ok(["listen", "-l", "en"], { input: raw }),
+      ok(["listen", "-l", "en", "--rate", "48000", "--encoding", "f32le", "--low-cpu"], { input: f32 }),
+      ok(["listen", "-l", "en"], { input: Buffer.concat([raw, Buffer.of(1)]) }), // half a sample at the end
+    ]);
+    for (const { stdout, stderr } of all) {
+      const lines = stdout.split("\n");
+      assert.equal(heard(stdout), heard(JFK));
+      assert.ok(lines.length >= 4 && lines.at(-1) === "" && lines.slice(0, -1).every(l => l && l === l.trim()), stdout);
+      assert.equal(stderr, "");
+    }
+    assert.deepEqual(await ok(["listen", "-l", "en"]), { code: 0, stdout: "", stderr: "" });
+  });
+
+  test("listen: json has the events, subtitles come at the end", async () => {
+    const dir = fresh("listen"), out = join(dir, "out.srt");
+    const [json] = await Promise.all([
+      ok(["listen", "-l", "en", "-f", "json"], { input: raw }),
+      ok(["listen", "-l", "en", "-f", "srt", "-o", out], { input: raw }),
+    ]);
+    const events = json.stdout.trimEnd().split("\n").map(l => JSON.parse(l)), end = events.at(-1);
+    assert.ok(events.some(e => e.event === "partial" && e.text));
+    assert.deepEqual([end.event, end.language, end.duration, heard(end.text)], ["end", "en", 11, heard(JFK)]);
+    assert.deepEqual(events.filter(e => e.event === "commit").flatMap(e => e.words), end.words);
+    assert.match(readFileSync(out, "utf8"), /^1\n00:00:00,\d{3} --> 00:00:0\d,\d{3}\nAnd so my fellow/);
+    await wrong(["listen", "-l", "en", "-o", out], /exists already/, { input: raw });
+  });
+
+  test("listen refuses a WAV file", async () => {
+    const r = await run(["listen", "-l", "en"], { input: jfkBytes });
+    assert.deepEqual([r.code, r.stdout], [1, ""]);
+    assert.match(r.stderr, /^tinyasr: stdin has a WAV file, not raw samples; use tinyasr transcribe -\n$/);
+  });
+
+  test("listen: the first Ctrl+C ends the audio, the second stops at once", { skip: windows }, async () => {
+    for (const times of [1, 2]) {
+      const child = spawn(process.execPath, [cli, "listen", "-l", "en", "-f", "json"], { env });
+      let stdout = "", stderr = "", sent = false;
+      child.stderr.on("data", d => (stderr += d));
+      child.stdout.on("data", d => {
+        stdout += d;
+        if (sent || !stdout.includes("commit")) return;
+        sent = true;
+        for (let i = 0; i < times; i++) setTimeout(() => child.kill("SIGINT"), i * 5);
+      });
+      child.stdin.on("error", () => {});
+      // no end; for the second one much is left to recognize when the signals come
+      child.stdin.write(times === 1 ? raw : Buffer.concat(Array(20).fill(raw)));
+      const code = await new Promise(resolve => child.on("close", resolve));
+      assert.deepEqual([code, stderr], [times === 1 ? 0 : 130, ""]);
+      assert.equal(/"event":"end"/.test(stdout), times === 1);
+    }
   });
 
   test("- is a recording from stdin", async () => {
@@ -340,6 +398,13 @@ describe("tinyasr", { concurrency: 3 }, () => {
       [["detect", "--threads", "0", talk], /threads must be/],
       [["transcribe", "-o", "", talk], /--output/],
       [["transcribe", "-o", silence, talk, broken], /not a folder/],
+      [["listen"], /one language/],
+      [["listen", "-l", "en,de"], /one language/],
+      [["listen", "-l", "en", talk], /only samples from stdin/],
+      [["listen", "-l", "en", "--encoding", "mp3"], /no encoding "mp3"; encodings: s16le, f32le/],
+      [["listen", "-l", "en", "--rate", "1"], /sampleRate/],
+      [["listen", "-l", "en", "--paragraphs"], /no option --paragraphs/],
+      [["transcribe", "--rate", "8000", talk], /no option --rate/],
     ];
     for (const [args, why] of cases) await wrong(args, why);
   });

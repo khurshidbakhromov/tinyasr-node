@@ -1,43 +1,51 @@
 #!/usr/bin/env node
 // The command line tool. Results go to stdout, everything else to stderr.
 import { createReadStream, readFileSync } from "node:fs";
-import { lstat, mkdir, open, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { TinyAsrError } from "./errors.js";
 import { cleanUpSync, convert, findFfmpeg, save, type Temporary } from "./ffmpeg.js";
-import type { Model, Progress, Word } from "./index.js";
+import type { Model, Progress, Transcript, Word } from "./index.js";
 import { findPack, languages } from "./languages.js";
+import type { Encoding, Output } from "./listen.js";
 import { toSrt, toVtt } from "./subtitles.js";
 
 const HELP = `Usage: tinyasr <command> [options]
 
 Commands:
   transcribe <file...>     write what is said in audio or video files; - reads one from stdin
+  listen -l <language>     write what is said in live audio: raw mono samples from stdin
   detect <file...>         tell which language is spoken
   download <language...>   download models, to use them offline later
   languages                list the codes of the languages
 
 WAV files are read directly, others with ffmpeg, which must be installed (in PATH, or its path in FFMPEG_PATH).
 
-Options of transcribe and detect:
-  -l, --language <codes>   the language, or several to detect among: en or en,es,de (default: detect among all)
-  -f, --format <format>    text (default) or json; for transcribe also srt or vtt, subtitles
+Options of transcribe, listen and detect:
+  -l, --language <codes>   the language, or several to detect among: en or en,es,de (default: detect among all);
+                           listen needs one
+  -f, --format <format>    text (default), json, or the subtitles srt and vtt; detect has text and json
   -o, --output <path>      write to a file, or for several inputs into a folder
       --force              overwrite existing files
       --threads <n>        most threads to use (default: up to 4)
 
-Options of transcribe:
+Options of transcribe and listen:
       --phrase <text>      a name or rare word to expect; may be repeated
       --phrase-score <n>   how strongly to favor the phrases (default: 1.3)
       --beam <n>           1 (fastest) to 64 (default: 4)
-      --paragraphs         split long texts into paragraphs
+      --paragraphs         split long texts into paragraphs; not for listen
+
+Options of listen:
+      --rate <hz>          samples in a second (default: 16000)
+      --encoding <name>    s16le (default) or f32le
+      --low-cpu            for slow machines: fewer drafts
 
 Options of download:
       --detector           also the language detector; no language is then needed
       --paragraphs         also the paragraph model
 
-Options of transcribe, detect and download:
+Options of transcribe, listen, detect and download:
       --cache-dir <path>   where the models are kept
       --offline            never use the network
       --quiet              only results and errors
@@ -56,6 +64,9 @@ const OPTIONS = {
   beam: { type: "string" },
   threads: { type: "string" },
   paragraphs: { type: "boolean" },
+  rate: { type: "string" },
+  encoding: { type: "string" },
+  "low-cpu": { type: "boolean" },
   detector: { type: "boolean" },
   "cache-dir": { type: "string" },
   offline: { type: "boolean" },
@@ -89,7 +100,7 @@ function print(text: string): Promise<void> {
   });
 }
 
-/** The line of the download progress is not ended yet. */
+/** The line of the download progress, or a draft, is not ended yet. */
 let midLine = false;
 
 function endLine(): void {
@@ -110,8 +121,15 @@ function showProgress({ loaded, total }: Progress): void {
 }
 
 const interrupt = new AbortController();
+/** What Ctrl+C does instead of an abort, once. */
+let finishEarly: (() => void) | undefined;
 
 function onInterrupt(): void {
+  if (finishEarly) {
+    const finish = finishEarly;
+    finishEarly = undefined;
+    return finish();
+  }
   if (interrupt.signal.aborted) process.exit(130); // the second time: at once
   interrupt.abort();
 }
@@ -131,6 +149,11 @@ async function library() {
   } catch (e) {
     throw new Error(`there is no addon for this system: ${messageOf(e).replace(/\s+/g, " ")}`);
   }
+}
+
+async function liveOutput() {
+  await library(); // says what is wrong if there is no addon
+  return import("./listen.js");
 }
 
 function number(name: string, value: string | undefined): number | undefined {
@@ -341,6 +364,80 @@ async function transcribe(files: string[], o: Values): Promise<void> {
   }
 }
 
+/** Recognizes live audio until stdin ends or Ctrl+C, and writes each result as soon as there is one. */
+async function listen(_: string[], o: Values): Promise<void> {
+  const format = formatOf(TRANSCRIPTION_FORMATS, o.format), { extension } = format;
+  const codes = languagesOf(o.language);
+  if (codes?.length !== 1) throw new UsageError("listen needs one language, as -l en");
+  const { ENCODINGS, samplesOf, tail, writeEvents, writeText } = await liveOutput();
+  const encoding = (o.encoding ?? "s16le") as Encoding;
+  if (!ENCODINGS.includes(encoding)) {
+    throw new UsageError(`there is no encoding "${encoding}"; encodings: ${ENCODINGS.join(", ")}`);
+  }
+  const sampleRate = number("rate", o.rate), threads = number("threads", o.threads);
+  const recognition = { phrases: o.phrase, phraseScore: number("phrase-score", o["phrase-score"]), beam: number("beam", o.beam) };
+  if (process.stdin.isTTY) throw new UsageError("listen reads raw samples from a pipe, and stdin is the terminal");
+  const path = (await outputsOf(["-"], o, extension))?.[0];
+  const { loadModel } = await library();
+  const model = await loadModel(codes[0]!, { ...downloadOptions(o), threads });
+  let file: FileHandle | undefined;
+  try {
+    const stream = model.stream({ ...recognition, sampleRate, lowCpu: o["low-cpu"], signal: interrupt.signal });
+    if (path !== undefined) {
+      if (path !== o.output) await mkdir(resolve(path, ".."), { recursive: true });
+      file = await open(path, o.force ? "w" : "wx");
+    }
+    let results = "", draft = "";
+    const drafts = process.stderr.isTTY && !o.quiet;
+    const out: Output = { write: text => (results += text), draft: text => (draft = text) };
+    const flush = async () => {
+      if (midLine) process.stderr.write("\r\x1b[K");
+      midLine = false;
+      const text = results;
+      results = "";
+      if (text) await (file ? file.appendFile(text) : print(text));
+      if (!drafts || !draft) return;
+      process.stderr.write(`\x1b[2m${tail(draft, (process.stderr.columns || 80) - 1)}\x1b[0m`);
+      midLine = true;
+    };
+    let writeRest = () => {};
+    if (extension === "txt") writeRest = writeText(stream, out);
+    else if (extension === "json") writeEvents(stream, out);
+    else stream.on("partial", ({ text }) => out.draft(text));
+
+    let finishing = false;
+    finishEarly = () => {
+      finishing = true;
+      process.stdin.destroy();
+    };
+    try {
+      let first = true;
+      for await (const samples of samplesOf(process.stdin, encoding)) {
+        const { buffer } = samples;
+        if (first && Buffer.from(buffer, 0, Math.min(4, buffer.byteLength)).toString("latin1") === "RIFF") {
+          throw new Error("stdin has a WAV file, not raw samples; use tinyasr transcribe -");
+        }
+        first = false;
+        await stream.push(samples);
+        await flush();
+        if (finishing) break;
+      }
+    } catch (e) {
+      if (!finishing) throw e; // else it says that stdin ended early
+    }
+    const t: Transcript = await stream.finish();
+    draft = "";
+    writeRest();
+    if (extension === "json") out.write(line({ event: "end", ...t }));
+    else if (extension !== "txt") out.write(format.render({ file: "-", ...t }));
+    await flush();
+  } finally {
+    finishEarly = undefined;
+    await file?.close();
+    model.close();
+  }
+}
+
 async function detect(files: string[], o: Values): Promise<void> {
   const format = formatOf(DETECTION_FORMATS, o.format);
   const candidates = languagesOf(o.language);
@@ -385,6 +482,11 @@ const COMMANDS: Record<string, Command> = {
     options: [...INPUTS, "phrase", "phrase-score", "beam", "paragraphs"],
     wants: needsFile,
     run: transcribe,
+  },
+  listen: {
+    options: [...INPUTS, "phrase", "phrase-score", "beam", "rate", "encoding", "low-cpu"],
+    wants: args => args.length > 0 && "listen takes no files, only samples from stdin",
+    run: listen,
   },
   detect: { options: INPUTS, wants: needsFile, run: detect },
   download: {
@@ -432,7 +534,7 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (e) {
-  if (!(e instanceof PipeClosed)) {
+  if (!(e instanceof PipeClosed || interrupt.signal.aborted)) {
     say(`tinyasr: ${messageOf(e).replace(/\n/g, " ")}${isUsage(e) ? "\nTry 'tinyasr --help'." : ""}`);
     process.exitCode = isUsage(e) ? 2 : 1;
   }

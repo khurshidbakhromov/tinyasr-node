@@ -8,10 +8,10 @@ const PAUSE = 700;
 const WIDE =
   /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{16fe0}-\u{18cff}\u{1aff0}-\u{1b2ff}\u{20000}-\u{3fffd}]/u;
 const NARROW = /[\p{M}\p{Cf}\u1160-\u11ff]/u; // takes no column
-const SENTENCE = /[.!?…‼⁇⁈⁉。！？｡．।॥؟۔։።፧។៕။།]["'”’“»«›‹)\]}」』】）］》〉〕｝]*$/u;
+export const SENTENCE = /[.!?…‼⁇⁈⁉。！？｡．।॥؟۔։።፧។៕။།]["'”’“»«›‹)\]}」』】）］》〉〕｝]*$/u;
 const CLAUSE = /[,;:，、；：､،؛፣၊—–]["'”’“»«›‹)\]}」』】）］》〉〕｝]*$/u;
 /** A token of its own that must stay with the one before it. */
-const CLOSING = /^[.,!?;:%…‼⁇⁈⁉。！？｡．，、；：､।॥؟۔،؛։።፣፧។៕။၊།”’»›)\]}」』】）］》〉〕｝]+$/u;
+export const CLOSING = /^[.,!?;:%…‼⁇⁈⁉。！？｡．，、；：､।॥؟۔،؛։።፣፧។៕။၊།”’»›)\]}」』】）］》〉〕｝]+$/u;
 
 /** Written without spaces: what the model calls a word may be a whole sentence. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Myanmar}\p{Script=Khmer}]/u;
@@ -33,7 +33,8 @@ interface Cue {
   end: number;
 }
 
-function width(text: string): number {
+/** Columns in a terminal or a subtitle. */
+export function width(text: string): number {
   let n = 0;
   for (const c of text) n += NARROW.test(c) ? 0 : WIDE.test(c) ? 2 : 1;
   return n;
