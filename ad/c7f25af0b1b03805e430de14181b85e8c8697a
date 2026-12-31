@@ -1,0 +1,23 @@
+.github/workflows/try-macos.yml
+  s_bad3c9c5935b48::t_d2abb2a7e7a0ec 12,19-20,22-32,34-35,41,43
+test/try-align.mjs
+  s_bad3c9c5935b48::t_306c672da94b60 1-16
+test/try-macos.mjs
+  s_bad3c9c5935b48::t_5cba80b72bded7 3,24,35,38-51,54-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "adc7f25af0b1b03805e430de14181b85e8c8697a",
+  "prompts": {},
+  "sessions": {
+    "s_bad3c9c5935b48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34bcf92c-58a5-4ef0-a911-72d951503115",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
