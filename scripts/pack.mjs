@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url)), out = join(root, "packages");
 const all = process.argv[2] === "--all", from = all ? resolve(process.argv[3]) : root;
-const { name, version, description, keywords, license, repository, homepage, bugs, type, exports, engines, napi } =
+const { name, version, description, keywords, license, repository, homepage, bugs, type, exports, bin, engines, napi } =
   JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const about = { license, repository, homepage, bugs, engines };
 const LEGAL = ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"];
@@ -48,6 +48,6 @@ for (const { id, limits } of platforms) {
 }
 const optionalDependencies = Object.fromEntries(platforms.map(({ id }) => [`${name}-${id}`, version]));
 const own = ["dist", "native.cjs", "native.d.cts"];
-pack({ name, version, description, keywords, ...about, type, exports, files: [...own, ...LEGAL], optionalDependencies }, dir => {
+pack({ name, version, description, keywords, ...about, type, exports, bin, files: [...own, ...LEGAL], optionalDependencies }, dir => {
   for (const f of [...own, "README.md"]) cpSync(join(root, f), join(dir, f), { recursive: true });
 });

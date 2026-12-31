@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url)), packages = join(root, "packages");
 const abi = { win32: "-msvc", linux: process.report.getReport().header.glibcVersionRuntime ? "-gnu" : "-musl" };
 const platform = `${process.platform}-${process.arch}${abi[process.platform] ?? ""}`;
-const env = { ...process.env, TINYASR_CACHE: join(root, ".test-models"), TINYASR_AUDIO: join(root, "test/fixtures/jfk.wav") };
+const cache = process.env.TINYASR_TEST_CACHE || join(root, ".test-models");
+const env = { ...process.env, TINYASR_CACHE: cache, TINYASR_AUDIO: join(root, "test/fixtures/jfk.wav") };
 
 let project;
 const run = command => execSync(command, { cwd: project, env, encoding: "utf8", stdio: "pipe" });
@@ -33,6 +34,10 @@ test("import", () => {
 
 test("require", () => {
   assert.match(program("a.cjs", `const { loadModel } = require("tinyasr-node"); ${HEAR}`), /ask not what your country/i);
+});
+
+test("the command", () => {
+  assert.match(run(`npx --no-install tinyasr transcribe -l en "${env.TINYASR_AUDIO}"`), /ask not what your country/i);
 });
 
 test("the types are found, and are right", () => {

@@ -1,0 +1,391 @@
+#!/usr/bin/env node
+// The command line tool. Results go to stdout, everything else to stderr.
+import { readFileSync } from "node:fs";
+import { lstat, mkdir, stat, writeFile } from "node:fs/promises";
+import { join, parse, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import type { Model, Progress } from "./index.js";
+import { findPack, languages } from "./languages.js";
+
+const HELP = `Usage: tinyasr <command> [options]
+
+Commands:
+  transcribe <file...>     write what is said in WAV files
+  detect <file...>         tell which language is spoken
+  download <language...>   download models, to use them offline later
+  languages                list the codes of the languages
+
+Options of transcribe and detect:
+  -l, --language <codes>   the language, or several to detect among: en or en,es,de (default: detect among all)
+  -f, --format <format>    text (default) or json
+  -o, --output <path>      write to a file, or for several inputs into a folder
+      --force              overwrite existing files
+      --threads <n>        most threads to use (default: up to 4)
+
+Options of transcribe:
+      --phrase <text>      a name or rare word to expect; may be repeated
+      --phrase-score <n>   how strongly to favor the phrases (default: 1.3)
+      --beam <n>           1 (fastest) to 64 (default: 4)
+      --paragraphs         split long texts into paragraphs
+
+Options of download:
+      --detector           also the language detector; no language is then needed
+      --paragraphs         also the paragraph model
+
+Options of transcribe, detect and download:
+      --cache-dir <path>   where the models are kept
+      --offline            never use the network
+      --quiet              only results and errors
+
+      --help, -h           show this
+      --version            show the version
+`;
+
+const OPTIONS = {
+  language: { type: "string", short: "l" },
+  format: { type: "string", short: "f" },
+  output: { type: "string", short: "o" },
+  force: { type: "boolean" },
+  phrase: { type: "string", multiple: true },
+  "phrase-score": { type: "string" },
+  beam: { type: "string" },
+  threads: { type: "string" },
+  paragraphs: { type: "boolean" },
+  detector: { type: "boolean" },
+  "cache-dir": { type: "string" },
+  offline: { type: "boolean" },
+  quiet: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean" },
+} as const;
+
+const parsed = (args: string[]) => parseArgs({ args, options: OPTIONS, allowPositionals: true });
+type Values = ReturnType<typeof parsed>["values"];
+
+/** Wrong usage: exit code 2. So are the library's TypeError and RangeError, which mean an option value is wrong. */
+class UsageError extends Error {}
+const isUsage = (e: unknown) => e instanceof UsageError || e instanceof TypeError || e instanceof RangeError;
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Nobody reads stdout any more (`| head`). */
+class PipeClosed extends Error {}
+
+// without listeners a closed pipe would crash; print() is told of it too
+process.stdout.on("error", () => {});
+process.stderr.on("error", () => {});
+
+function print(text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    process.stdout.write(text, e => {
+      if (!e) return resolve();
+      const { code } = e as NodeJS.ErrnoException;
+      reject(code === "EPIPE" || code === "EOF" ? new PipeClosed() : e);
+    });
+  });
+}
+
+/** The line of the download progress is not ended yet. */
+let midLine = false;
+
+function endLine(): void {
+  if (midLine) process.stderr.write("\n");
+  midLine = false;
+}
+
+function say(line: string): void {
+  endLine();
+  process.stderr.write(`${line}\n`);
+}
+
+function showProgress({ loaded, total }: Progress): void {
+  const mb = (n: number) => (n / 1e6).toFixed(1);
+  process.stderr.write(`\rdownloading ${mb(loaded)} of ${mb(total)} MB`);
+  midLine = true;
+  if (loaded >= total) endLine();
+}
+
+const interrupt = new AbortController();
+
+function onInterrupt(): void {
+  if (interrupt.signal.aborted) process.exit(130); // the second time: at once
+  interrupt.abort();
+}
+
+function downloadOptions(o: Values) {
+  return {
+    cacheDir: o["cache-dir"],
+    offline: o.offline,
+    onProgress: process.stderr.isTTY && !o.quiet ? showProgress : undefined,
+    signal: interrupt.signal,
+  };
+}
+
+async function library() {
+  try {
+    return await import("./index.js");
+  } catch (e) {
+    throw new Error(`there is no addon for this system: ${messageOf(e).replace(/\s+/g, " ")}`);
+  }
+}
+
+function number(name: string, value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = value.trim() ? Number(value) : NaN;
+  if (Number.isNaN(n)) throw new UsageError(`--${name} must be a number, got "${value}"`);
+  return n;
+}
+
+/** The codes of -l, all of languages there is a model for. */
+function languagesOf(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  return value.split(",").map(code => {
+    const tag = code.trim();
+    // the name of a model of several languages is found too, but is not a language
+    if (!findPack(tag)?.language) throw new UsageError(`there is no language "${tag}"; see tinyasr languages`);
+    return tag;
+  });
+}
+
+interface Detection {
+  file: string;
+  language: string;
+  probability: number;
+}
+
+interface Transcription {
+  file: string;
+  language: string;
+  probability?: number | undefined;
+  duration: number;
+  text: string;
+  words: unknown[];
+}
+
+interface Format<T> {
+  extension: string;
+  /** What a file gets, and stdout if there is one input. */
+  render(result: T): string;
+  /** What stdout gets for the result number `index` of several inputs. Default: as `render`. */
+  listed?(result: T, index: number): string;
+}
+
+const json: Format<object> = { extension: "json", render: result => JSON.stringify(result) + "\n" };
+
+const TRANSCRIPTION_FORMATS: Record<string, Format<Transcription>> = {
+  text: {
+    extension: "txt",
+    render: t => t.text + "\n",
+    listed: (t, i) => `${i ? "\n" : ""}== ${t.file} ==\n${t.text}\n`,
+  },
+  json,
+};
+
+const DETECTION_FORMATS: Record<string, Format<Detection>> = {
+  text: { extension: "txt", render: d => d.language + "\n", listed: d => `${d.file}: ${d.language}\n` },
+  json,
+};
+
+function formatOf<T>(formats: Record<string, Format<T>>, name = "text"): Format<T> {
+  if (!Object.hasOwn(formats, name)) {
+    throw new UsageError(`there is no format "${name}"; formats: ${Object.keys(formats).join(", ")}`);
+  }
+  return formats[name]!;
+}
+
+/** The file of each input, or nothing if results go to stdout. Refuses, before any work, to lose a file. */
+async function outputsOf(files: string[], o: Values, extension: string): Promise<string[] | undefined> {
+  const { output, force } = o;
+  if (output === undefined) return undefined;
+  if (!output) throw new UsageError("--output needs a path");
+  const there = await stat(output).catch(() => undefined);
+  const folder = files.length > 1 || there?.isDirectory() || /[\\/]$/.test(output);
+  if (folder && there && !there.isDirectory()) throw new UsageError(`${output} is not a folder`);
+  const paths = folder ? files.map(f => join(output, `${parse(f).name}.${extension}`)) : [output];
+  const keyOf = (path: string) => resolve(path).toLowerCase();
+  const inputs = new Set(files.map(keyOf));
+  const taken = new Map<string, string>();
+  for (const [i, path] of paths.entries()) {
+    const key = keyOf(path), other = taken.get(key);
+    if (inputs.has(key)) throw new UsageError(`${path} is one of the inputs`);
+    if (other !== undefined) throw new UsageError(`${other} and ${files[i]} would both be written to ${path}`);
+    taken.set(key, files[i]!);
+    if (!force && (await lstat(path).catch(() => undefined))) {
+      throw new UsageError(`${path} exists already; --force overwrites it`);
+    }
+  }
+  return paths;
+}
+
+/** The path to recognize for an argument, and what removes it afterwards. */
+async function audioOf(file: string): Promise<{ path: string; cleanup(): Promise<void> }> {
+  return { path: file, cleanup: async () => {} };
+}
+
+/** Runs `work` for one item after another; one that fails is reported, and the others still run. */
+async function each(items: readonly string[], work: (item: string, index: number) => Promise<void>): Promise<void> {
+  for (const [i, item] of items.entries()) {
+    if (interrupt.signal.aborted) return;
+    try {
+      await work(item, i);
+    } catch (e) {
+      if (interrupt.signal.aborted) return;
+      if (isUsage(e) || e instanceof PipeClosed) throw e;
+      say(`tinyasr: ${item}: ${messageOf(e)}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
+/** Gets a result for each file and writes it to stdout or its file. */
+async function results<T>(
+  files: string[],
+  o: Values,
+  format: Format<T>,
+  recognize: (path: string, file: string) => Promise<T>,
+): Promise<void> {
+  const outputs = await outputsOf(files, o, format.extension);
+  let printed = 0;
+  await each(files, async (file, i) => {
+    const audio = await audioOf(file);
+    let result: T;
+    try {
+      result = await recognize(audio.path, file);
+    } finally {
+      await audio.cleanup();
+    }
+    if (outputs) {
+      const path = outputs[i]!;
+      if (files.length > 1 || path !== o.output) await mkdir(resolve(path, ".."), { recursive: true });
+      await writeFile(path, format.render(result), { flag: o.force ? "w" : "wx" });
+    } else {
+      await print(files.length > 1 && format.listed ? format.listed(result, printed++) : format.render(result));
+    }
+  });
+}
+
+async function transcribe(files: string[], o: Values): Promise<void> {
+  const format = formatOf(TRANSCRIPTION_FORMATS, o.format);
+  const codes = languagesOf(o.language);
+  const threads = number("threads", o.threads), beam = number("beam", o.beam);
+  const phraseScore = number("phrase-score", o["phrase-score"]);
+  const only = codes?.length === 1 ? codes[0] : undefined;
+  let lib: Awaited<ReturnType<typeof library>> | undefined;
+  let loaded: { language: string; model: Model } | undefined;
+  try {
+    await results(files, o, format, async (path, file) => {
+      lib ??= await library();
+      let language = only, probability: number | undefined;
+      if (language === undefined) {
+        const found = await lib.detectLanguage(path, { ...downloadOptions(o), candidates: codes, threads });
+        if (!found) throw new Error("no speech found, so the language is not known; give it with -l");
+        ({ language, probability } = found);
+        if (!o.quiet) say(`${file}: language ${language} (${Math.round(probability * 100)}%)`);
+      }
+      if (loaded?.language !== language) {
+        loaded?.model.close();
+        loaded = undefined;
+        const model = await lib.loadModel(language, { ...downloadOptions(o), paragraphs: o.paragraphs, threads });
+        loaded = { language, model };
+      }
+      const options = { phrases: o.phrase, phraseScore, beam, signal: interrupt.signal };
+      const t = await loaded.model.transcribe(path, options);
+      return { file, language: t.language, probability, duration: t.duration, text: t.text, words: t.words };
+    });
+  } finally {
+    loaded?.model.close();
+  }
+}
+
+async function detect(files: string[], o: Values): Promise<void> {
+  const format = formatOf(DETECTION_FORMATS, o.format);
+  const candidates = languagesOf(o.language);
+  const threads = number("threads", o.threads);
+  let lib: Awaited<ReturnType<typeof library>> | undefined;
+  await results(files, o, format, async (path, file) => {
+    lib ??= await library();
+    const found = await lib.detectLanguage(path, { ...downloadOptions(o), candidates, threads });
+    if (!found) throw new Error("no speech found");
+    return { file, language: found.language, probability: found.probability };
+  });
+}
+
+async function download(names: string[], o: Values): Promise<void> {
+  if (o.paragraphs && !names.length) throw new UsageError("--paragraphs needs a language");
+  const unknown = names.find(n => !findPack(n));
+  if (unknown !== undefined) throw new UsageError(`there is no language "${unknown}"; see tinyasr languages`);
+  const lib = await library();
+  await each(names, async name => {
+    await lib.downloadModel(name, { ...downloadOptions(o), paragraphs: o.paragraphs });
+  });
+  if (o.detector) {
+    await each(["detector"], async () => {
+      await lib.downloadDetector(downloadOptions(o));
+    });
+  }
+}
+
+interface Command {
+  options: readonly (keyof Values)[];
+  /** What is wrong with the number of arguments, if something is. */
+  wants(args: string[], o: Values): string | false;
+  run(args: string[], o: Values): Promise<void>;
+}
+
+const MODELS = ["cache-dir", "offline", "quiet"] as const;
+const INPUTS = ["language", "format", "output", "force", "threads", ...MODELS] as const;
+const needsFile = (args: string[]) => !args.length && "give at least one file";
+
+const COMMANDS: Record<string, Command> = {
+  transcribe: {
+    options: [...INPUTS, "phrase", "phrase-score", "beam", "paragraphs"],
+    wants: needsFile,
+    run: transcribe,
+  },
+  detect: { options: INPUTS, wants: needsFile, run: detect },
+  download: {
+    options: [...MODELS, "detector", "paragraphs"],
+    wants: (args, o) => !args.length && !o.detector && "give at least one language, or --detector",
+    run: download,
+  },
+  languages: {
+    options: [],
+    wants: args => args.length > 0 && "languages takes no arguments",
+    run: () => print(languages.map(l => l + "\n").join("")),
+  },
+};
+
+async function main(): Promise<void> {
+  const { values, positionals } = parsed(process.argv.slice(2));
+  if (values.help) return print(HELP);
+  if (values.version) {
+    const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    return print(`${version}\n`);
+  }
+  const [name, ...args] = positionals;
+  if (name === undefined) {
+    process.stderr.write(HELP);
+    process.exitCode = 2;
+    return;
+  }
+  if (!Object.hasOwn(COMMANDS, name)) throw new UsageError(`there is no command "${name}"`);
+  const command = COMMANDS[name]!;
+  const unused = (Object.keys(values) as (keyof Values)[]).find(o => !command.options.includes(o));
+  if (unused) throw new UsageError(`${name} has no option --${unused}`);
+  const wrong = command.wants(args, values);
+  if (wrong) throw new UsageError(wrong);
+  process.on("SIGINT", onInterrupt);
+  await command.run(args, values);
+}
+
+try {
+  await main();
+} catch (e) {
+  if (!(e instanceof PipeClosed)) {
+    say(`tinyasr: ${messageOf(e).replace(/\n/g, " ")}${isUsage(e) ? "\nTry 'tinyasr --help'." : ""}`);
+    process.exitCode = isUsage(e) ? 2 : 1;
+  }
+}
+if (interrupt.signal.aborted) {
+  endLine();
+  process.exitCode = 130;
+}

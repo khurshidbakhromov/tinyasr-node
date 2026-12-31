@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { languages } from "../dist/index.js";
+import { JFK, concat, heard, jfk, jfkBytes, jfkUrl, wav } from "./audio.mjs";
+import { cacheDir } from "./setup.mjs";
+
+const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const talk = fileURLToPath(jfkUrl);
+const env = { ...process.env, TINYASR_CACHE: cacheDir };
+
+const run = (args, { cwd, script = cli, ...more } = {}) =>
+  new Promise(resolve => {
+    execFile(process.execPath, [script, ...args], { cwd, env: { ...env, ...more.env }, maxBuffer: 2 ** 26 },
+      (e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr }));
+  });
+
+/** Runs it, and expects success and nothing but results. */
+async function ok(args, options) {
+  const r = await run(args, options);
+  assert.equal(r.code, 0, r.stderr);
+  return r;
+}
+
+async function wrong(args, why, options) {
+  const r = await run(args, options);
+  assert.deepEqual([r.code, r.stdout], [2, ""], `${args.join(" ")}: ${r.stderr}`);
+  assert.match(r.stderr, why);
+  assert.match(r.stderr, /^tinyasr: .*\nTry 'tinyasr --help'\.\n$/);
+}
+
+describe("tinyasr", { concurrency: 3 }, () => {
+  let tmp, silence, broken;
+  const fresh = name => {
+    const dir = join(tmp, name);
+    mkdirSync(dir);
+    return dir;
+  };
+  before(() => {
+    tmp = mkdtempSync(join(tmpdir(), "tinyasr-cli-"));
+    silence = join(tmp, "silence.wav");
+    broken = join(tmp, "broken.wav");
+    writeFileSync(silence, wav([new Float32Array(32000)]));
+    writeFileSync(broken, "ID3 this is an mp3 file, they say");
+  });
+  after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  test("writes the text, and nothing else", async () => {
+    const r = await ok(["transcribe", "-l", "en", talk]);
+    assert.equal(heard(r.stdout), heard(JFK));
+    assert.ok(r.stdout.endsWith(".\n"));
+    assert.equal(r.stderr, "");
+  });
+
+  test("detects the language and says so, unless quiet", async () => {
+    const [said, quiet] = await Promise.all([ok(["transcribe", talk]), ok(["transcribe", "--quiet", talk])]);
+    assert.equal(heard(said.stdout), heard(JFK));
+    assert.match(said.stderr, /^.*jfk\.wav: language en \(\d+%\)\n$/);
+    assert.equal(quiet.stdout, said.stdout);
+    assert.equal(quiet.stderr, "");
+  });
+
+  test("json has the words, and the probability only if the language was detected", async () => {
+    const [given, among] = await Promise.all([
+      ok(["transcribe", "-l", "en-US", "-f", "json", talk]),
+      ok(["transcribe", "-l", "es,en,de", "--format=json", "--quiet", talk]),
+    ]);
+    const a = JSON.parse(given.stdout), b = JSON.parse(among.stdout);
+    assert.equal(given.stdout, JSON.stringify(a) + "\n");
+    assert.deepEqual(Object.keys(a), ["file", "language", "duration", "text", "words"]);
+    assert.deepEqual(Object.keys(b), ["file", "language", "probability", "duration", "text", "words"]);
+    assert.deepEqual([a.file, a.language, a.duration, b.language], [talk, "en", 11, "en"]);
+    assert.ok(b.probability > 0.5 && b.probability <= 1);
+    assert.equal(heard(a.text), heard(JFK));
+    assert.equal(a.words[0].text, "And");
+  });
+
+  test("detects, with and without candidates", async () => {
+    const [one, two, as] = await Promise.all([
+      ok(["detect", talk]),
+      ok(["detect", "-l", "en,es", talk, talk]),
+      ok(["detect", "-f", "json", talk]),
+    ]);
+    assert.deepEqual([one.stdout, one.stderr], ["en\n", ""]);
+    assert.equal(two.stdout, `${talk}: en\n`.repeat(2));
+    const d = JSON.parse(as.stdout);
+    assert.deepEqual([Object.keys(d), d.file, d.language], [["file", "language", "probability"], talk, "en"]);
+  });
+
+  test("several files, one of them bad: the others still run", async () => {
+    const r = await run(["transcribe", "-l", "en", broken, talk, join(tmp, "missing.wav"), silence]);
+    assert.equal(r.code, 1);
+    const [first, second] = r.stdout.split(/\n\n(?=== )/);
+    assert.equal(first.split("\n")[0], `== ${talk} ==`);
+    assert.equal(heard(first.split("\n")[1]), heard(JFK));
+    assert.equal(second, `== ${silence} ==\n\n`);
+    const errors = r.stderr.trimEnd().split("\n");
+    assert.equal(errors.length, 2, r.stderr);
+    assert.ok(errors[0].startsWith(`tinyasr: ${broken}: `) && /ffmpeg/.test(errors[0]), errors[0]);
+    assert.ok(errors[1].startsWith(`tinyasr: ${join(tmp, "missing.wav")}: `), errors[1]);
+  });
+
+  test("json of several files is a line for each", async () => {
+    const r = await ok(["transcribe", "-l", "en", "-f", "json", talk, silence]);
+    const lines = r.stdout.trimEnd().split("\n").map(l => JSON.parse(l));
+    assert.deepEqual(lines.map(l => l.file), [talk, silence]);
+    assert.deepEqual([lines[1].text, lines[1].words], ["", []]);
+  });
+
+  test("no speech: empty text with a language, a failure without", async () => {
+    const [given, unknown, detected] = await Promise.all([
+      run(["transcribe", "-l", "en", silence]),
+      run(["transcribe", "-l", "en,es", silence]),
+      run(["detect", silence]),
+    ]);
+    assert.deepEqual(given, { code: 0, stdout: "\n", stderr: "" });
+    assert.deepEqual([unknown.code, unknown.stdout], [1, ""]);
+    assert.match(unknown.stderr, /^tinyasr: .*silence\.wav: no speech .*-l\n$/);
+    assert.deepEqual([detected.code, detected.stdout], [1, ""]);
+    assert.match(detected.stderr, /no speech/);
+  });
+
+  test("-o writes a file, and overwrites only with --force", async () => {
+    const out = join(fresh("one"), "text.out"), args = ["transcribe", "-l", "en", "-o", out, talk];
+    assert.deepEqual(await run(args), { code: 0, stdout: "", stderr: "" });
+    assert.equal(heard(readFileSync(out, "utf8")), heard(JFK));
+    writeFileSync(out, "mine");
+    await wrong(args, /exists already.*--force/);
+    assert.equal(readFileSync(out, "utf8"), "mine");
+    await ok([...args, "--force"]);
+    assert.equal(heard(readFileSync(out, "utf8")), heard(JFK));
+  });
+
+  test("-o with several files makes a folder of them", async () => {
+    const dir = join(fresh("many"), "new", "texts");
+    const r = await run(["transcribe", "-l", "en", "-f", "json", "-o", dir, talk, broken, silence]);
+    assert.deepEqual([r.code, r.stdout], [1, ""]);
+    assert.deepEqual(readdirSync(dir).sort(), ["jfk.json", "silence.json"]);
+    assert.equal(JSON.parse(readFileSync(join(dir, "silence.json"), "utf8")).text, "");
+    // refused before any work, so not even the file that is not there yet is written
+    const other = join(tmp, "other.wav");
+    writeFileSync(other, jfkBytes);
+    await wrong(["transcribe", "-l", "en", "-f", "json", "-o", dir, other, talk], /jfk\.json exists already/);
+    assert.ok(!existsSync(join(dir, "other.json")));
+  });
+
+  test("two inputs for one output are refused before any work", async () => {
+    const dir = fresh("collide"), out = join(dir, "out"), empty = fresh("collide-cache");
+    for (const sub of ["a", "b"]) mkdirSync(join(dir, sub));
+    writeFileSync(join(dir, "a", "Talk.wav"), jfkBytes);
+    writeFileSync(join(dir, "b", "talk.wav"), jfkBytes);
+    const args = ["transcribe", "-o", out, "--cache-dir", empty, join("a", "Talk.wav"), join("b", "talk.wav")];
+    await wrong(args, /would both be written/, { cwd: dir });
+    assert.ok(!existsSync(out));
+    assert.deepEqual(readdirSync(empty), []);
+  });
+
+  test("an input is never overwritten, not even with --force", async () => {
+    const own = join(fresh("own"), "own.wav");
+    writeFileSync(own, jfkBytes);
+    await wrong(["transcribe", "-l", "en", "--force", "-o", own, own], /one of the inputs/);
+    assert.deepEqual(readFileSync(own), jfkBytes);
+  });
+
+  test("file names with spaces, other letters and a leading dash", async () => {
+    const dir = fresh("odd"), names = ["my talk — речь 说话.wav", "-dash.wav"];
+    for (const n of names) writeFileSync(join(dir, n), jfkBytes);
+    const r = await ok(["transcribe", "-l", "en", "-o", "out", "--", ...names], { cwd: dir });
+    assert.equal(r.stdout, "");
+    assert.deepEqual(readdirSync(join(dir, "out")).sort(), ["-dash.txt", "my talk — речь 说话.txt"]);
+  });
+
+  test("phrases, beam, threads and paragraphs", async () => {
+    const r = await ok(["transcribe", "-l", "en", "--phrase", "fellow Armenians", "--phrase", "Kubernetes",
+      "--phrase-score", "4", "--beam", "4", "--threads", "2", "--paragraphs", talk]);
+    assert.match(r.stdout, /fellow Armenians/);
+  });
+
+  test("download gets the models, and is silent", async () => {
+    const r = await run(["download", "en", "en-es-it-pt", "--detector", "--paragraphs", "--offline"]);
+    assert.deepEqual(r, { code: 0, stdout: "", stderr: "" });
+    assert.deepEqual(await run(["download", "--detector", "--offline"]), r);
+  });
+
+  test("offline with an empty folder fails", async () => {
+    const empty = fresh("empty"), o = ["--offline", "--cache-dir", empty];
+    const [t, d] = await Promise.all(
+      [["transcribe", "-l", "en", talk], ["download", "en", "de", "--detector"]].map(a => run([...a, ...o])));
+    assert.deepEqual([t.code, t.stdout, d.code, d.stdout], [1, "", 1, ""]);
+    assert.match(t.stderr, /^tinyasr: .*jfk\.wav: .*offline[^\n]*\n$/);
+    assert.match(d.stderr, /^tinyasr: en: .*offline.*\ntinyasr: de: .*offline.*\ntinyasr: detector: .*offline.*\n$/);
+    const env = await run(["detect", talk, "--offline"], { env: { TINYASR_CACHE: empty } });
+    assert.equal(env.code, 1);
+    assert.deepEqual(readdirSync(empty), []);
+  });
+
+  test("lists the languages", async () => {
+    const r = await ok(["languages"]);
+    assert.equal(r.stdout, languages.join("\n") + "\n");
+    assert.equal(r.stderr, "");
+  });
+
+  test("help and version", async () => {
+    const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const [help, short, after, v, none] = await Promise.all(
+      [["--help"], ["-h"], ["transcribe", "--help"], ["--version"], []].map(a => run(a)));
+    assert.match(help.stdout, /^Usage: tinyasr/);
+    assert.deepEqual(short, help);
+    assert.deepEqual(after, help);
+    assert.deepEqual(v, { code: 0, stdout: `${version}\n`, stderr: "" });
+    assert.deepEqual(none, { code: 2, stdout: "", stderr: help.stdout });
+  });
+
+  test("wrong usage", async () => {
+    const cases = [
+      [["speak"], /no command "speak"/],
+      [["constructor"], /no command/],
+      [["transcribe"], /at least one file/],
+      [["detect"], /at least one file/],
+      [["download"], /at least one language/],
+      [["download", "--detector", "--paragraphs"], /needs a language/],
+      [["download", "klingon"], /no language "klingon"/],
+      [["languages", "en"], /no arguments/],
+      [["languages", "--quiet"], /no option --quiet/],
+      [["detect", "--beam", "4", talk], /no option --beam/],
+      [["transcribe", "--detector", talk], /no option --detector/],
+      [["transcribe", "--fast", talk], /--fast/],
+      [["transcribe", talk, "-l"], /language/],
+      [["transcribe", "-l", "klingon", talk], /no language "klingon"/],
+      [["transcribe", "-l", "en-es-it-pt", talk], /no language/],
+      [["detect", "-l", "en,", talk], /no language ""/],
+      [["transcribe", "-f", "doc", talk], /no format "doc"; formats: text, json/],
+      [["transcribe", "-f", "toString", talk], /no format/],
+      [["transcribe", "--beam", "wide", talk], /--beam must be a number/],
+      [["transcribe", "--threads", "", talk], /--threads must be a number/],
+      [["transcribe", "-l", "en", "--beam", "100", talk, talk], /beam must be a whole number/],
+      [["transcribe", "-l", "en", "--phrase-score", "0", talk], /phraseScore/],
+      [["detect", "--threads", "0", talk], /threads must be/],
+      [["transcribe", "-o", "", talk], /--output/],
+      [["transcribe", "-o", silence, talk, broken], /not a folder/],
+    ];
+    for (const [args, why] of cases) await wrong(args, why);
+  });
+
+  test("a closed pipe ends it quietly", async () => {
+    const child = spawn(process.execPath, [cli, "languages"], { env });
+    child.stdout.destroy();
+    let stderr = "";
+    child.stderr.on("data", d => (stderr += d));
+    const code = await new Promise(resolve => child.on("close", resolve));
+    assert.deepEqual([code, stderr], [0, ""]);
+  });
+
+  test("without the addon, only what needs it fails", async () => {
+    const dir = fresh("no-addon"), script = join(dir, "dist", "cli.js");
+    cpSync(fileURLToPath(new URL("../dist", import.meta.url)), join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), '{ "type": "module", "version": "1.2.3" }');
+    const [t, help, v, bad] = await Promise.all(
+      [["transcribe", talk], ["--help"], ["--version"], ["transcribe"]].map(a => run(a, { script })));
+    assert.deepEqual([t.code, t.stdout], [1, ""]);
+    assert.match(t.stderr, /^tinyasr: .*no addon for this system: [^\n]*\n$/);
+    assert.deepEqual([help.code, v.stdout, bad.code], [0, "1.2.3\n", 2]);
+  });
+
+  // Windows has no signals to send to a process
+  test("Ctrl+C stops it with 130", { skip: process.platform === "win32" }, async () => {
+    const long = join(tmp, "long.wav");
+    writeFileSync(long, wav([concat(...Array(60).fill(jfk))]));
+    const child = spawn(process.execPath, [cli, "transcribe", long, talk], { env });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", d => (stdout += d));
+    child.stderr.on("data", d => {
+      if (!stderr) child.kill("SIGINT"); // the first it says: the language, so it is at work
+      stderr += d;
+    });
+    const code = await new Promise(resolve => child.on("close", resolve));
+    assert.deepEqual([code, stdout], [130, ""], stderr);
+    assert.doesNotMatch(stderr, /tinyasr:/);
+  });
+});

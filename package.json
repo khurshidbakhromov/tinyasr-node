@@ -31,6 +31,9 @@
       "default": "./dist/index.js"
     }
   },
+  "bin": {
+    "tinyasr": "dist/cli.js"
+  },
   "engines": {
     "node": ">=20.19"
   },

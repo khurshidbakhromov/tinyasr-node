@@ -50,6 +50,23 @@ const { stdout } = await promisify(execFile)(
 const { text } = await model.transcribe(stdout);
 ```
 
+## Command line
+
+The package has a command, `tinyasr`; `npx tinyasr` runs it in a project that has the package.
+
+```sh
+tinyasr transcribe talk.wav                  # detects the language, then writes the text
+tinyasr transcribe -l en -f json *.wav       # one line of JSON for each file, with the time of every word
+tinyasr transcribe -l en,es -o texts *.wav   # a .txt file for each in the folder texts
+tinyasr detect talk.wav                      # which language is spoken
+tinyasr download en --detector               # before going offline
+tinyasr languages                            # the codes
+```
+
+It reads WAV files only; convert others first. `tinyasr --help` lists the options. Existing files are not overwritten
+without `--force`. In PowerShell write `(ls *.wav)` instead of `*.wav`. The exit code is 0 for success, 1 if something
+failed, 2 for wrong usage and 130 after Ctrl+C.
+
 ## Live audio
 
 ```js
