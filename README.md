@@ -9,12 +9,12 @@ API key. Bindings for [TinyASR](https://github.com/dkaraush/tinyasr), a small an
 - **Ready text**: punctuation, capitals, the time of every word, and paragraphs if you want them.
 - **Language detection** for when you do not know what is spoken.
 
-> This is a beta: the API may still change before 1.0.
+> The API may still change before 1.0.
 
 ## Install
 
 ```sh
-npm install tinyasr-node@beta
+npm install tinyasr-node
 ```
 
 Node.js 20.19 or newer, on Windows, macOS or Linux (glibc 2.17+ or musl, so Alpine too), x64 or arm64. Nothing is
