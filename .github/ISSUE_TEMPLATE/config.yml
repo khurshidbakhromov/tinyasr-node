@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/khurshidbakhromov/tinyasr-node/discussions
+    about: Ask how to do something, suggest a change, or show what you made

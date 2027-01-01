@@ -1,0 +1,47 @@
+name: Bug
+description: It crashes, hangs, does not install, or does something else than the README says
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: With the whole error message, if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can it be repeated?
+      description: The command, or the shortest code that shows it.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of tinyasr-node
+      description: "`npx tinyasr-node --version` or `npm ls tinyasr-node`"
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Version of Node.js
+      description: "`node --version`"
+      placeholder: v24.14.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and processor
+      placeholder: Windows 11 x64, macOS 15 arm64, Alpine 3.22 x64 in Docker…
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: For a problem with a microphone or with a format other than WAV, the output of `ffmpeg -version`.
