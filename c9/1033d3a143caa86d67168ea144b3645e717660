@@ -1,0 +1,19 @@
+SECURITY.md
+  s_d9e2fb448ebec0::t_4713fd7b463a66 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c91033d3a143caa86d67168ea144b3645e717660",
+  "prompts": {},
+  "sessions": {
+    "s_d9e2fb448ebec0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2c6bbc76-9ca0-4e88-af89-64275955af91",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
