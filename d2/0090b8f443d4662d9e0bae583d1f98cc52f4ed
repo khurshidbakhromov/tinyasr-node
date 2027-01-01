@@ -1,0 +1,25 @@
+.github/ISSUE_TEMPLATE/bug.yml
+  s_b1c85d98364bd6::t_e71fe5a9541580 1-47
+.github/ISSUE_TEMPLATE/config.yml
+  s_b1c85d98364bd6::t_7103e570806de2 1-5
+.github/ISSUE_TEMPLATE/transcription.yml
+  s_b1c85d98364bd6::t_157d52a0af2386 1-48
+README.md
+  s_b1c85d98364bd6::t_77635f14de9ea4 12-19,240-256,267-279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d20090b8f443d4662d9e0bae583d1f98cc52f4ed",
+  "prompts": {},
+  "sessions": {
+    "s_b1c85d98364bd6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5acb976e-841b-4e2f-b509-ba7eff909a39",
+        "model": "unknown"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
