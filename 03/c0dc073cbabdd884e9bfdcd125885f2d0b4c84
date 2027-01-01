@@ -1,0 +1,21 @@
+.github/workflows/debug.yml
+  s_b1c85d98364bd6::t_65ec71140c184f 1,4,8,13-20,25-62
+debug/loop.mjs
+  s_b1c85d98364bd6::t_0e6604bca843e3 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "03c0dc073cbabdd884e9bfdcd125885f2d0b4c84",
+  "prompts": {},
+  "sessions": {
+    "s_b1c85d98364bd6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5acb976e-841b-4e2f-b509-ba7eff909a39",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
