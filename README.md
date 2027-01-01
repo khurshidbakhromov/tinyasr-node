@@ -263,6 +263,8 @@ a worker it does not block the event loop either, and its build with threads was
   on average; Hebrew was the weakest.
 - Language detection was right for 118 of the same 136 with all languages as candidates. Give it few.
 - Speakers are not told apart, and speech is not translated.
+- On Windows ARM64 the process crashed once, in a test, and the cause is not known
+  ([issue 11](https://github.com/khurshidbakhromov/tinyasr-node/issues/11)). If that happens to you, please say so there.
 
 ## Feedback wanted
 
