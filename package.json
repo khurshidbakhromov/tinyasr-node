@@ -1,6 +1,6 @@
 {
   "name": "tinyasr-node",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "On-device speech recognition for Node.js: files and live audio, 75 languages, no cloud. Bindings for TinyASR.",
   "keywords": [
