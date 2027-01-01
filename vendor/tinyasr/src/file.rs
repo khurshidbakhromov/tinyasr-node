@@ -1,4 +1,4 @@
-// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/caecfc07cc1ebc5cc13337642ae7641c56455a6d/src/file.rs
+// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/82df8aaa266baacd80f54f80459028dd24e55b31/src/file.rs
 //! A finished recording: only the full-context pass, piece by piece, fed in chunks.
 //!
 //! Audio is fed via [`Transcription::push`] in arbitrary chunks (and ended with [`Transcription::finish`]). Silero VAD
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use crate::model::Token;
 
 use crate::session::{CAP, FR, PAD, SR, close, compress, longest_pause, open_end};
-use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_quotes, spans, trim_trail, units, words};
+use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_quotes, since, spans, trim_trail, units, words};
 use crate::vad::{CHUNK, VadState};
 use crate::{Models, Word};
 
@@ -360,7 +360,7 @@ impl Transcription<'_> {
             };
             // the left context's own words are dropped
             let o0 = (self.open0 as i64 * FR) as f64 / SR as f64 - 0.02;
-            let mut ws: Vec<W> = words(&self.m.asr.pieces, &tk, 0.0).into_iter().filter(|w| w.t >= o0).collect();
+            let mut ws = since(words(&self.m.asr.pieces, &tk, 0.0), o0);
             if let (Some(t), Some(w)) = (heard, ws.last_mut()) {
                 heard_until(w, t);
             }

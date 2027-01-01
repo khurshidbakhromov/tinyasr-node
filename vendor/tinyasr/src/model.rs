@@ -1,4 +1,3 @@
-// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/caecfc07cc1ebc5cc13337642ae7641c56455a6d/src/model.rs
 //! Zipformer2 (icefall, causal) encoder, stateless RNN-T decoder and joiner.
 //!
 //! Activations are row-major `t x channels`. One set of weights runs both ways:
@@ -2464,9 +2463,11 @@ impl Model {
                     }
                 }
                 let best = Model::best(&hyps);
+                // The one-token-per-frame RNN-T beam can end on the all-blank hypothesis for a whole sentence of
+                // fast speech (seen on 8-28 s pieces of dictation). Greedy is cheap: keep it when the beam lost most.
                 let mut dec = Decoding::new(self, lang);
-                let greedy = self.greedy(enc, te, lang, &mut dec, 0);
-                return if lost_text(&best, &greedy) { greedy } else { best };
+                let g = self.greedy(enc, te, lang, &mut dec, 0);
+                return if best.len() * 2 < g.len() { g } else { best };
             }
             let mut dec = Decoding::new(self, lang);
             self.greedy(enc, te, lang, &mut dec, 0)
@@ -2501,7 +2502,7 @@ impl Model {
             let mut last = vec![0.0; HEAD_K * d];
             last[(HEAD_K - n) * d..].copy_from_slice(&enc[(te - n) * d..te * d]);
             let ids: Vec<u32> = toks.iter().map(|t| t.id).filter(|&i| i != 12).collect();
-            let mut ctx = vec![0u32; self.context];
+            let mut ctx = start_context(self.context);
             ctx.extend(&ids);
             let mut y = self.decoder_y(&ctx);
             if let Some(l) = &self.lstm {  // hybrid decoder: + the LSTM output after [blank] + the text (eou_head.py)
