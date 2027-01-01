@@ -24,7 +24,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          cargo test --locked -p tinyasr
       - name: The engine is upstream's with the patches, and the licenses are complete
         run: |
           node scripts/vendor-engine.mjs
@@ -134,7 +136,8 @@ jobs:
       - if: ${{ matrix.ffmpeg && !matrix.image }}
         shell: bash
         run: ${{ matrix.ffmpeg }}
-      # a crash there was never explained: the next one should leave something to look at
+      # A crash there was never explained (issue 11): the next one should leave something to look at. Node keeps Windows
+      # from writing dumps of it, so every Node here first allows them again.
       - name: Keep a memory dump of whatever crashes
         if: runner.os == 'Windows'
         shell: pwsh
@@ -145,8 +148,17 @@ jobs:
           Set-ItemProperty $key DumpFolder C:\dumps
           Set-ItemProperty $key DumpType 2 -Type DWord
           Set-ItemProperty $key DumpCount 2 -Type DWord
+          npm install --prefix C:\allow-dumps --no-audit --no-fund koffi@3.6.0
+          if ($LASTEXITCODE) { exit 1 }
+          @'
+          const k = require("koffi").load("kernel32.dll");
+          const SEM_NOGPFAULTERRORBOX = 2;
+          k.func("uint32 SetErrorMode(uint32)")(k.func("uint32 GetErrorMode()")() & ~SEM_NOGPFAULTERRORBOX);
+          '@ | Set-Content C:\allow-dumps\allow.cjs
       - if: ${{ !matrix.image }}
         shell: bash
+        env:
+          NODE_OPTIONS: ${{ runner.os == 'Windows' && '--require=C:/allow-dumps/allow.cjs' || '' }}
         run: sh scripts/ci-test.sh
       - if: matrix.image
         run: docker run --rm -e TINYASR_NEED_FFMPEG -v "$PWD:/project" -w /project ${{ matrix.image }} sh -c "${{ matrix.ffmpeg || ':' }} && sh scripts/ci-test.sh"
