@@ -250,9 +250,9 @@ model:
 | Live audio of 44 s, given as fast as it is taken | 6.0 s | 9.8 s | 25.7 s |
 
 The audio is a clip of 11 seconds, repeated; the times are the middle of three runs for the recording, and of one run for
-live audio. WebAssembly is upstream's own build with relaxed SIMD, from the commit this package uses, called directly. In
-a worker it does not block the event loop either, and its build with threads was not measured. To repeat this:
-`bench/compare.mjs`.
+live audio. Measured with version 0.1.0; WebAssembly is upstream's own build with relaxed SIMD, from the same commit of the
+engine, called directly. In a worker it does not block the event loop either, and its build with threads was not
+measured. To repeat this: `bench/compare.mjs`.
 
 ## Known limits
 

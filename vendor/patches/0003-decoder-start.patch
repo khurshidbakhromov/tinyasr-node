@@ -7,7 +7,7 @@ at e3fcb51d0dfb868a87a2d4b674994efb33f59be6 (issue 165). Remove this file once i
 is merged.
 
 diff --git a/src/model.rs b/src/model.rs
-index d9b2588..fb7980f 100644
+index e75ef19..450eff1 100644
 --- a/src/model.rs
 +++ b/src/model.rs
 @@ -1239,6 +1239,17 @@ impl Lstm {
@@ -51,9 +51,9 @@ index d9b2588..fb7980f 100644
          let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
          let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
          if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
-@@ -2763,4 +2781,24 @@ mod tests {
-         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
-         assert!(Model::from_bytes(&bad).is_err());
+@@ -2781,4 +2799,24 @@ mod tests {
+         assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
+         assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
      }
 +
 +    #[test]
