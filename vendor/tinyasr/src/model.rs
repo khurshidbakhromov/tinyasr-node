@@ -1,4 +1,4 @@
-// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/model.rs
+// Modified for tinyasr-node by vendor/patches; the original is https://github.com/dkaraush/tinyasr/blob/caecfc07cc1ebc5cc13337642ae7641c56455a6d/src/model.rs
 //! Zipformer2 (icefall, causal) encoder, stateless RNN-T decoder and joiner.
 //!
 //! Activations are row-major `t x channels`. One set of weights runs both ways:
@@ -2674,7 +2674,7 @@ impl<'m> Stream<'m> {
         if let Some(z) = &m.zap {
             // Sliding causal chunked window for Zapformer live streaming (memory-bounded to ~left_context + chunk)
             let step = 2 * m.chunk;
-            let max_f = 2 * (m.left + m.chunk) + 16;
+            let max_f = 2 * (m.left + m.chunk) + 13; // whole chunks + the 13 frames the front end looks ahead
             if self.zap_feats.is_empty() {
                 self.zap_feats.extend_from_slice(&feats[..win * BINS]);
             } else {
@@ -2688,17 +2688,15 @@ impl<'m> Stream<'m> {
             let nf = self.zap_feats.len() / BINS;
             let (enc, te) = z.encode(&self.zap_feats, nf, &m.lang_vec[self.lang], m.chunk, m.left);
             let out_step = (m.chunk / 2).max(1);
-            let take = out_step.min(te);
-            if take == 0 {
+            let Some((start, end)) = zap_chunk_slice(te, out_step) else {
                 return Vec::new();
-            }
-            let off = (te - take) * z.enc_dim;
-            let slice = &enc[off..te * z.enc_dim];
+            };
+            let slice = &enc[start * z.enc_dim..end * z.enc_dim];
             if self.keep_enc {
                 self.enc.extend_from_slice(slice);
             }
             let frame0 = (self.chunks * out_step) as u32;
-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0);
+            return m.greedy(slice, end - start, self.lang, &mut self.dec, frame0);
         }
         let Some(emb) = &m.embed else {
             return Vec::new();
@@ -2743,6 +2741,17 @@ fn vad_thresholds(text: &BTreeMap<String, String>) -> R<(f32, f32)> {
         return Err(SETTING);
     }
     Ok((vad_on, vad_off))
+}
+
+/// Output frame range `(start, end)` for a Zapformer live chunk, omitting the 2 trailing frames that belong
+/// to the next, unfinished chunk.
+fn zap_chunk_slice(te: usize, out_step: usize) -> Option<(usize, usize)> {
+    let take = out_step.min(te);
+    if take == 0 {
+        return None;
+    }
+    let end = te.saturating_sub(2).max(take);
+    Some((end - take, end))
 }
 
 #[cfg(test)]
@@ -2806,6 +2815,15 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn zap_chunk_slice_omits_two_unfinished_trailing_frames() {
+        assert_eq!(zap_chunk_slice(0, 8), None);
+        assert_eq!(zap_chunk_slice(1, 8), Some((0, 1)));
+        assert_eq!(zap_chunk_slice(2, 8), Some((0, 2)));
+        assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
+        assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
     }
 
     #[test]
