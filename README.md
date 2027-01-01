@@ -9,7 +9,14 @@ API key. Bindings for [TinyASR](https://github.com/dkaraush/tinyasr), a small an
 - **Ready text**: punctuation, capitals, the time of every word, and paragraphs if you want them.
 - **Language detection** for when you do not know what is spoken.
 
-> The API may still change before 1.0.
+Try it on a recording, without installing anything but Node.js (formats other than WAV need
+[ffmpeg](https://ffmpeg.org/download.html)):
+
+```sh
+npx tinyasr-node transcribe -l en talk.wav
+```
+
+> The API may still change before 1.0, so [what you think of it](#feedback-wanted) matters most now.
 
 ## Install
 
@@ -230,6 +237,23 @@ What can go wrong while running is a `TinyAsrError` with a `code`; wrong argumen
 | `ERR_CLOSED` | The model or stream was closed |
 | `ERR_ENGINE` | The engine failed; the process and other recognitions go on |
 
+## Native or WebAssembly
+
+Other packages on npm run the same engine as WebAssembly. They also work in browsers; this one only in Node.js, where it
+is faster and leaves the event loop free. Both engines on a Ryzen 7 7800X3D, with Windows, Node.js 24 and the English
+model:
+
+| | Native, 4 threads | Native, 1 thread | WebAssembly, 1 thread |
+| --- | --- | --- | --- |
+| A recording of 132 s | 1.4 s | 2.8 s | 10.7 s |
+| Event loop blocked meanwhile | 1 ms | 1 ms | 10.7 s |
+| Live audio of 44 s, given as fast as it is taken | 6.0 s | 9.8 s | 25.7 s |
+
+The audio is a clip of 11 seconds, repeated; the times are the middle of three runs for the recording, and of one run for
+live audio. WebAssembly is upstream's own build with relaxed SIMD, from the commit this package uses, called directly. In
+a worker it does not block the event loop either, and its build with threads was not measured. To repeat this:
+`bench/compare.mjs`.
+
 ## Known limits
 
 - The last word of a recording can be lost when a short pause comes before it
@@ -239,6 +263,19 @@ What can go wrong while running is a `TinyAsrError` with a `code`; wrong argumen
   on average; Hebrew was the weakest.
 - Language detection was right for 118 of the same 136 with all languages as candidates. Give it few.
 - Speakers are not told apart, and speech is not translated.
+
+## Feedback wanted
+
+This is a young package. Most useful now:
+
+- **Your language**: how good is the text? Report
+  [wrong transcriptions](https://github.com/khurshidbakhromov/tinyasr-node/issues/new?template=transcription.yml).
+- **Your system**: does it install and run? Live audio on macOS has been tested least. Report
+  [bugs](https://github.com/khurshidbakhromov/tinyasr-node/issues/new?template=bug.yml).
+- **The API**: what is missing or awkward, and what keeps you from using it? Tell it in
+  [Discussions](https://github.com/khurshidbakhromov/tinyasr-node/discussions).
+
+Pull requests are welcome; for something large, please open an issue first.
 
 ## Development
 

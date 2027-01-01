@@ -1,0 +1,48 @@
+name: Wrong transcription
+description: Words are wrong, missing or invented, or the wrong language was detected
+labels: [accuracy]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language spoken
+      description: With the accent or dialect, if it matters.
+      placeholder: Spanish, from Argentina
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What is said
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What tinyasr-node wrote
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: The command or code
+      description: With the language and options you gave.
+      placeholder: npx tinyasr-node transcribe -l es talk.wav
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of tinyasr-node
+      description: "`npx tinyasr-node --version` or `npm ls tinyasr-node`"
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: audio
+    attributes:
+      label: The recording
+      description: >-
+        A short part that shows the problem helps most. Issues are public: attach only what everyone may hear, in a .zip
+        file. Otherwise describe it: length, noise, music, how many people speak, phone or studio.
