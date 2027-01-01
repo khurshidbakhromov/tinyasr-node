@@ -87,7 +87,7 @@ test("a recording longer than one block keeps its times", async () => {
   starts.forEach((s, i) => assert.ok(Math.abs(s - starts[0] - 12 * i) < 0.2, `${starts}`));
 });
 
-// vendor/patches/0001: the engine lost words that start right before a block (10 s) ends
+// upstream pull request 84: the engine lost words that start right before a block (10 s) ends
 test("speech that starts at the edge of a block is kept", async () => {
   const phrase = jfk.subarray(0, 40000);
   const texts = await Promise.all([-240, -160, -80, -20, 0, 20].map(async ms => {

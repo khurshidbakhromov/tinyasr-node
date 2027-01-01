@@ -58,13 +58,13 @@ test("models of different languages at the same time do not mix", async () => {
   got.forEach((t, i) => assert.equal(t.text, one[i % clips.length].text));
 });
 
-// vendor/patches/0002: this gave no text at all
+// upstream issue 107: this gave no text at all
 test("a recording that starts in the middle of a word is not lost", async () => {
   const { text } = await models.es.transcribe(samples("es").subarray(4.5 * 16000));
   assert.match(text, /sistema solar giraba en torno al sol/i);
 });
 
-// vendor/patches/0003 and 0004: this gave no text at all with a beam, only with `beam: 1`
+// upstream issues 165 and 91: this gave no text at all with a beam, only with `beam: 1`
 test("a short piece out of the middle of speech is not lost", async () => {
   const x = samples("es").subarray(4.11 * 16000, 6.37 * 16000), want = /comentó que el sistema solar giraba en torno/i;
   assert.match((await models.es.transcribe(x)).text, want);

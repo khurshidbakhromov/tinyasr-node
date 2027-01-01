@@ -1,0 +1,26 @@
+Keep the ends of files
+
+File mode dropped the last words after a pause when the VAD did not open on them.
+Unmerged upstream: https://github.com/dkaraush/tinyasr/pull/109 by
+umeshtharukaofficial, at 5bdde756cb6f32a236057c203346cc04377d6eaf (issue 107),
+only its change to src/file.rs: upstream now has its own silence before speech at
+the very start. Remove this file once it is merged.
+
+diff --git a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -273,7 +273,13 @@ impl Transcription<'_> {
+         // silence added, no last words lost)
+         let share = self.m.asr.has_head();
+         loop {
+-            let Some(first) = self.speech_from(self.open0) else {
++            let mut first = self.speech_from(self.open0);
++            // At finish, an audible tail the VAD never opened on (e.g. after an internal pause) is still decoded
++            // rather than dropped as silence.
++            if first.is_none() && self.audio_eof && self.audio_slice(self.open0, n).iter().any(|s| s.abs() > 0.02) {
++                first = Some(self.open0);
++            }
++            let Some(first) = first else {
+                 if self.audio_eof {
+                     // No more speech can follow, so the trailing silence counts toward progress.
+                     self.open0 = n;
