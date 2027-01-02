@@ -1,0 +1,21 @@
+package-lock.json
+  s_2ae54c191b2c0a::t_ce2bc9923b670d 3,9
+package.json
+  s_2ae54c191b2c0a::t_b227311abb60d8 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5274d50c5b18962f769118181b727b0e3bfa6d95",
+  "prompts": {},
+  "sessions": {
+    "s_2ae54c191b2c0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cc92d7f8-1869-4bd2-ba1b-181ebf102bb5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
